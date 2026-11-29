@@ -25,8 +25,15 @@ t = t.replace(needle, needle + "  pod 'UracleCore', :path => 'native'\n", 1)
 # and break Flutter's own build settings hook.
 pi = "post_install do |installer|\n"
 assert pi in t, "post_install block missing"
-inject = """  # Uracle: keep every C ABI symbol from the static archive so that
-  # dart:ffi's DynamicLibrary.process() can resolve them at runtime.
+inject = """  # Uracle: the Rust archive is pure C symbols, so -ObjC alone is not enough.
+  # -force_load the device slice into the Runner executable so that
+  # dart:ffi can resolve uracle_download / uracle_progress at runtime.
+  xc = Dir.glob(File.expand_path('native/UracleCore.xcframework', __dir__) + '/*/*.a')
+  device = xc.find { |p| !p.include?('simulator') } || xc.first
+  unless device
+    raise 'UracleCore.xcframework has no static library slice'
+  end
+  rel = 'native/UracleCore.xcframework/' + File.basename(File.dirname(device)) + '/' + File.basename(device)
   installer.aggregate_targets.each do |aggregate|
     proj = aggregate.user_project
     next unless proj
@@ -36,7 +43,8 @@ inject = """  # Uracle: keep every C ABI symbol from the static archive so that
         raw = config.build_settings['OTHER_LDFLAGS'] || '$(inherited)'
         flags = raw.is_a?(Array) ? raw.join(' ') : raw.to_s
         flags = flags.gsub(/[\[\],]/, '')
-        config.build_settings['OTHER_LDFLAGS'] = "#{flags} -ObjC -all_load"
+        config.build_settings['OTHER_LDFLAGS'] =
+          "#{flags} -ObjC -force_load " + '"$(PROJECT_DIR)/' + rel + '"'
         config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '17.0'
       end
     end

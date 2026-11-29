@@ -182,6 +182,19 @@ jobs:
           cp -R "$APP" ipa_stage/Payload/
           (cd ipa_stage && zip -qry ../dist/Uracle-unsigned.ipa Payload)
           ls -lh dist/Uracle-unsigned.ipa
+      - name: Verify Rust core linked into Runner
+        run: |
+          python3 - <<'PY'
+          import glob, zipfile
+          ipa = glob.glob('dist/*.ipa')[0]
+          z = zipfile.ZipFile(ipa)
+          b = z.read('Payload/Runner.app/Runner')
+          markers = [b'uracle_download', b'uracle_progress', b'DRM-protected']
+          missing = [m.decode() for m in markers if m not in b]
+          if missing:
+              raise SystemExit('Rust core NOT linked into Runner; missing: ' + ', '.join(missing))
+          print('OK: Rust core linked; Runner binary', len(b), 'bytes')
+          PY
       - name: Annotate Flutter logs
         if: always()
         run: |

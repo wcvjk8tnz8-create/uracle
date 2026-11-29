@@ -88,9 +88,11 @@ typedef _VersionDart = Pointer<Utf8> Function();
 /// in `DynamicLibrary.process()`. Android ships liburacle_ffi.so inside the APK.
 class UracleFfi {
   UracleFfi._() {
-    final lib = Platform.isIOS || Platform.isMacOS
-        ? DynamicLibrary.process()
-        : DynamicLibrary.open(_soName);
+    final lib = Platform.isIOS
+        ? _openIos()
+        : (Platform.isMacOS
+            ? DynamicLibrary.process()
+            : DynamicLibrary.open(_soName));
     _download = lib.lookupFunction<_DownloadNative, _DownloadDart>('uracle_download');
     _inspect = lib.lookupFunction<_InspectNative, _InspectDart>('uracle_inspect');
     _free = lib.lookupFunction<_FreeNative, _FreeDart>('uracle_free_string');
@@ -100,6 +102,34 @@ class UracleFfi {
   }
 
   static final UracleFfi instance = UracleFfi._();
+
+  /// iOS: prefer the process symbol table (static archive linked into Runner),
+  /// but fall back to the Flutter AOT framework if the linker placed it there.
+  static DynamicLibrary _openIos() {
+    const names = [
+      'App.framework/App',
+      'Frameworks/App.framework/App',
+      'UracleCore.framework/UracleCore',
+    ];
+    try {
+      final p = DynamicLibrary.process();
+      if (p.providesSymbol('uracle_version')) return p;
+    } catch (_) {
+      // fall through
+    }
+    for (final name in names) {
+      try {
+        final lib = DynamicLibrary.open(name);
+        if (lib.providesSymbol('uracle_version')) return lib;
+      } catch (_) {
+        // try next candidate
+      }
+    }
+    throw StateError(
+      'Rust core not linked: uracle_version symbol not found. '
+      'Check UracleCore.xcframework / -force_load in the iOS Podfile.',
+    );
+  }
 
   static String get _soName {
     if (Platform.isAndroid) return 'liburacle_ffi.so';
