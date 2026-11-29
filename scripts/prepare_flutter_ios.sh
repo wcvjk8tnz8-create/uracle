@@ -46,6 +46,10 @@ inject = """  # Uracle: the Rust archive is pure C symbols, so -ObjC alone is no
         config.build_settings['OTHER_LDFLAGS'] =
           "#{flags} -ObjC -force_load " + '"$(PROJECT_DIR)/' + rel + '"'
         config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '17.0'
+        # Keep exported C symbols: dart:ffi resolves them via dlsym at runtime.
+        config.build_settings['STRIP_STYLE'] = 'non-global'
+        config.build_settings['DEPLOYMENT_POSTPROCESSING'] = 'NO'
+        config.build_settings['COPY_PHASE_STRIP'] = 'NO'
       end
     end
     proj.save

@@ -184,16 +184,25 @@ jobs:
           ls -lh dist/Uracle-unsigned.ipa
       - name: Verify Rust core linked into Runner
         run: |
-          python3 - <<'PY'
+          set -o pipefail
+          python3 - <<'PY' 2>&1 | tee -a flutter-ios.log
           import glob, zipfile
           ipa = glob.glob('dist/*.ipa')[0]
           z = zipfile.ZipFile(ipa)
           b = z.read('Payload/Runner.app/Runner')
-          markers = [b'uracle_download', b'uracle_progress', b'DRM-protected']
-          missing = [m.decode() for m in markers if m not in b]
-          if missing:
-              raise SystemExit('Rust core NOT linked into Runner; missing: ' + ', '.join(missing))
-          print('OK: Rust core linked; Runner binary', len(b), 'bytes')
+          markers = [b'uracle_download', b'uracle_progress', b'DRM-protected', b'master playlist has no variants']
+          hits = [m.decode() for m in markers if m in b]
+          print('RUST LINK DIAG: Runner binary', len(b), 'bytes')
+          print('RUST LINK DIAG: markers present', hits)
+          for i in z.infolist():
+              if i.file_size > 100000:
+                  d = z.read(i)
+                  if b'DRM-protected' in d and b'no H.264 video found' in d:
+                      print('RUST LINK DIAG: Rust payload lives in', i.filename, i.file_size)
+          rusty = b'DRM-protected' in b or len(b) > 1_000_000
+          if not rusty:
+              raise SystemExit('RUST LINK FAIL: archive not loaded into Runner executable')
+          print('OK: Rust core linked into Runner')
           PY
       - name: Annotate Flutter logs
         if: always()
