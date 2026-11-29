@@ -80,16 +80,15 @@ struct ContentView: View {
 
                 Section("狀態") {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
+                    Button("清除任務紀錄", systemImage: "trash") { tasks.removeAll() }
+                        .font(.footnote)
                 }
             }
             .navigationTitle("Uracle")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("清除紀錄", systemImage: "trash") { tasks.removeAll() }
-                }
-            }
         } detail: {
             List {
+                Button("重新整理檔案庫", systemImage: "arrow.clockwise") { refresh() }
+                    .font(.footnote)
                 ForEach(files) { f in
                     HStack(spacing: 12) {
                         Image(systemName: f.applePlayable ? "play.rectangle.fill" : "doc.questionmark")
@@ -124,11 +123,6 @@ struct ContentView: View {
             }
             .overlay { if files.isEmpty { ContentUnavailableView("還沒有檔案", systemImage: "tray") } }
             .navigationTitle("檔案庫")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("重新整理", systemImage: "arrow.clockwise") { refresh() }
-                }
-            }
         }
         .onAppear(perform: refresh)
         .sheet(isPresented: $showNewTask) { newTaskSheet }
@@ -171,15 +165,14 @@ struct ContentView: View {
                         Label("開始下載", systemImage: "arrow.down.circle.fill")
                     }
                     .disabled(busy || link.trimmingCharacters(in: .whitespaces).isEmpty || filename.isEmpty)
+                    Button("取消") { showNewTask = false }
+                        .foregroundStyle(.secondary)
                 } footer: {
                     Text("只處理你有權儲存的直鏈 / 未加密 VOD 串流；DRM、加密流與直播會被拒絕。")
                 }
             }
             .navigationTitle("新建任務")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("取消") { showNewTask = false } }
-            }
         }
         .presentationDetents([.medium, .large])
     }
