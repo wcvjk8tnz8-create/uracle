@@ -29,15 +29,25 @@ jobs:
         if: always()
         shell: bash
         run: |
-          for f in cargo-check.log cargo-test.log; do
-            [ -f "$f" ] || continue
-            grep -E 'error\[|^error:|^warning:|panicked at|FAILED|test result' "$f" \
-              | head -25 \
-              | while IFS= read -r line; do
-                  clean=$(printf '%s' "$line" | tr '%' '_' | tr '\r' ' ')
-                  echo "::error::RUST: $clean"
-                done
-          done
+          PYBIN=$(command -v python3 || command -v python || true)
+          [ -z "$PYBIN" ] && exit 0
+          "$PYBIN" - <<'PYCODE' || true
+          from pathlib import Path
+          lines = []
+          for f in ("cargo-check.log", "cargo-test.log"):
+              p = Path(f)
+              if p.exists():
+                  lines += p.read_text(errors="replace").splitlines()
+          keys = ("error[", "error:", "panicked", "FAILED", "test result", "failures:")
+          picked = [l for l in lines if any(k in l for k in keys)]
+          picked += lines[-25:]
+          seen = list(dict.fromkeys(picked))[:80]
+          for g in range(0, len(seen), 8):
+              body = "%0A".join(
+                  x.replace("%", "%25").replace("\r", "%0D") for x in seen[g:g + 8]
+              )
+              print(f"::error::RUST[{g // 8}]: {body}")
+          PYCODE
       - name: Upload Rust logs
         if: always()
         uses: actions/upload-artifact@v4
