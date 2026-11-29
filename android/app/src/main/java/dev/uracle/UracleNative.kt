@@ -1,11 +1,6 @@
 package dev.uracle
 
-/**
- * Thin JNI wrapper over `liburacle_ffi.so`.
- *
- * The Rust side owns the download engine; this class only marshals the
- * progress callback (which arrives on Rust worker threads) onto the caller.
- */
+/** Thin JNI wrapper over `liburacle_ffi.so`. */
 class UracleNative private constructor() {
 
     fun interface ProgressListener {
@@ -13,19 +8,18 @@ class UracleNative private constructor() {
     }
 
     companion object {
-        init {
-            System.loadLibrary("uracle_ffi")
-        }
+        init { System.loadLibrary("uracle_ffi") }
 
-        /** Blocking. Call from Dispatchers.IO / a background Thread, never the UI thread. */
+        /** Blocking. Call from Dispatchers.IO / background Thread, never UI. */
         @JvmStatic
         external fun download(
-            url: String,
-            dest: String,
-            threads: Int,
-            overwrite: Boolean,
+            url: String, dest: String, threads: Int, overwrite: Boolean,
             listener: ProgressListener
         ): String
+
+        /** Returns JSON with a suggested filename + detected format. */
+        @JvmStatic
+        external fun inspect(url: String): String
 
         @JvmStatic
         external fun cancel()

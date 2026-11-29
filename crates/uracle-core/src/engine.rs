@@ -1,4 +1,5 @@
 use crate::error::{Error, Result};
+use crate::format::{self, Probe};
 use crate::{DownloadOptions, Progress, Stage};
 use futures::StreamExt;
 use reqwest::header::{
@@ -63,14 +64,17 @@ fn parse_total(length: Option<u64>, content_range: Option<&str>) -> Option<u64> 
 pub async fn download_direct<F>(
     client: &reqwest::Client,
     url: &str,
-    dest: &Path,
+    requested_dest: &Path,
     opts: &DownloadOptions,
     cancel: Arc<AtomicBool>,
     on_progress: F,
-) -> Result<()>
+    probe: &Probe,
+) -> Result<PathBuf>
 where
     F: Fn(Progress) + Send + Sync + 'static,
 {
+    // Never leave a file with no extension (or a .php / .bin label on a video).
+    let dest = format::normalise_direct_dest(requested_dest, probe);
     let cb = Arc::new(on_progress);
     cb(Progress { downloaded: 0, total: None, speed_bps: 0, stage: Stage::Probing });
 
@@ -85,26 +89,25 @@ where
     }
 
     // One byte probe tells us whether the server supports ranges and the real size.
-    let probe = client.get(url).header(RANGE, "bytes=0-0").send().await?;
-    let ranged = probe.status() == reqwest::StatusCode::PARTIAL_CONTENT;
-    let length = probe
+    let probe_resp = client.get(url).header(RANGE, "bytes=0-0").send().await?;
+    let ranged = probe_resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    let length = probe_resp
         .headers()
         .get(CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok());
     let total = parse_total(
         length,
-        probe
+        probe_resp
             .headers()
             .get(CONTENT_RANGE)
             .and_then(|v| v.to_str().ok()),
     );
-    drop(probe);
+    drop(probe_resp);
 
     let downloaded = Arc::new(AtomicU64::new(0));
     let threads = opts.threads.clamp(1, 32);
 
-    // Progress ticker: avoids hammering the UI thread with per-chunk callbacks.
     let ticker_cancel = cancel.clone();
     let ticker_total = total;
     let ticker_done = downloaded.clone();
@@ -154,11 +157,10 @@ where
             let url = url.to_string();
             let cancel = cancel.clone();
             let done = downloaded.clone();
-            let dest = dest.to_path_buf();
+            let dest = dest.clone();
             async move {
                 let expected = end - start + 1;
                 let p = part_path(&dest, i);
-                // Resume: a complete part file is reused as-is.
                 if let Ok(meta) = tokio::fs::metadata(&p).await {
                     if meta.len() == expected {
                         done.fetch_add(expected, Ordering::Relaxed);
@@ -193,9 +195,9 @@ where
         }
 
         cb(Progress { downloaded: total, total: Some(total), speed_bps: 0, stage: Stage::Merging });
-        let mut out = tokio::fs::File::create(dest).await?;
+        let mut out = tokio::fs::File::create(&dest).await?;
         for i in 0..threads {
-            let p = part_path(dest, i);
+            let p = part_path(&dest, i);
             if !p.exists() {
                 continue;
             }
@@ -205,8 +207,7 @@ where
         }
         out.flush().await?;
     } else {
-        // No range support: single streaming download.
-        let mut file = tokio::fs::File::create(dest).await?;
+        let mut file = tokio::fs::File::create(&dest).await?;
         let mut stream = client.get(url).send().await?.error_for_status()?.bytes_stream();
         while let Some(chunk) = stream.next().await {
             if cancel.load(Ordering::Relaxed) {
@@ -226,5 +227,5 @@ where
         stage: Stage::Done,
     });
     ticker.abort();
-    Ok(())
+    Ok(dest)
 }

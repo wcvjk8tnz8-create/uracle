@@ -1,6 +1,13 @@
-//! VOD HLS downloader. Encrypted / DRM playlists are explicitly rejected.
+//! VOD HLS downloader.
+//!
+//! Detects the *actual* segment container and names the output accordingly:
+//!   - MPEG-TS segments  -> `.ts`  (MPEG-TS, playable by ExoPlayer / VLC)
+//!   - fMP4/CMAF segments -> `.mp4` (init.mp4 + moof/mdat, playable by
+//!     AVPlayer straight away — no transcoding needed)
+//! Encrypted / DRM and live playlists are explicitly rejected.
 
 use crate::error::{Error, Result};
+use crate::format::MediaFormat;
 use crate::{DownloadOptions, Progress, Stage};
 use futures::StreamExt;
 use std::path::{Path, PathBuf};
@@ -16,11 +23,7 @@ pub fn looks_like_hls(url: &str) -> bool {
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "uracle-{}-{}",
-        std::process::id(),
-        tag
-    ))
+    std::env::temp_dir().join(format!("uracle-{}-{}", std::process::id(), tag))
 }
 
 async fn fetch_text(client: &reqwest::Client, url: &Url) -> Result<String> {
@@ -33,8 +36,12 @@ async fn fetch_text(client: &reqwest::Client, url: &Url) -> Result<String> {
         .await?)
 }
 
-/// Resolve a master playlist to the highest-bandwidth variant, then collect segments.
-async fn resolve_segments(client: &reqwest::Client, url: &str) -> Result<(Vec<Url>, bool)> {
+/// Resolve master -> highest-bandwidth variant, collect segments and detect
+/// the segment container. `#EXT-X-KEY` means DRM/encryption -> refuse.
+async fn resolve_segments(
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<(Vec<Url>, bool, MediaFormat)> {
     let base = Url::parse(url)?;
     let body = fetch_text(client, &base).await?;
     let lines: Vec<&str> = body.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -71,6 +78,7 @@ async fn resolve_segments(client: &reqwest::Client, url: &str) -> Result<(Vec<Ur
 
     let media = fetch_text(client, &playlist_url).await?;
     let mut segments = Vec::new();
+    let mut init_segment: Option<Url> = None;
     let mut ended = false;
     for line in media.lines().map(str::trim) {
         if line.is_empty() {
@@ -82,6 +90,14 @@ async fn resolve_segments(client: &reqwest::Client, url: &str) -> Result<(Vec<Ur
         if line.starts_with("#EXT-X-ENDLIST") {
             ended = true;
         }
+        if line.starts_with("#EXT-X-MAP") {
+            if let Some(pos) = line.find("URI=\"") {
+                let rest = &line[pos + 5..];
+                if let Some(end) = rest.find('"') {
+                    init_segment = playlist_url.join(&rest[..end]).ok();
+                }
+            }
+        }
         if line.starts_with('#') {
             continue;
         }
@@ -90,27 +106,39 @@ async fn resolve_segments(client: &reqwest::Client, url: &str) -> Result<(Vec<Ur
     if segments.is_empty() {
         return Err(Error::BadResponse("playlist contains no segments".into()));
     }
-    Ok((segments, ended))
+
+    let container = if init_segment.is_some() {
+        MediaFormat::Mp4
+    } else {
+        MediaFormat::Ts
+    };
+    if let Some(init) = init_segment {
+        segments.insert(0, init);
+    }
+    Ok((segments, ended, container))
 }
 
 pub async fn download_hls<F>(
     client: &reqwest::Client,
     url: &str,
-    dest: &Path,
+    requested_dest: &Path,
     opts: &DownloadOptions,
     cancel: Arc<AtomicBool>,
     on_progress: F,
-) -> Result<()>
+) -> Result<(PathBuf, MediaFormat)>
 where
     F: Fn(Progress) + Send + Sync + 'static,
 {
     let cb = Arc::new(on_progress);
     cb(Progress { downloaded: 0, total: None, speed_bps: 0, stage: Stage::Probing });
 
-    let (segments, ended) = resolve_segments(client, url).await?;
+    let (segments, ended, container) = resolve_segments(client, url).await?;
     if !ended {
         return Err(Error::LiveStream);
     }
+
+    // The extension MUST match the bytes we are about to write.
+    let dest = requested_dest.with_extension(container.extension());
 
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent).await?;
@@ -136,7 +164,7 @@ where
         loop {
             tokio::time::sleep(Duration::from_millis(200)).await;
             let now = ticker_done.load(Ordering::Relaxed);
-            let speed = now.saturating_sub(last) * 5; // 200ms tick
+            let speed = now.saturating_sub(last) * 5;
             last = now;
             ticker_cb(Progress { downloaded: now, total: None, speed_bps: speed, stage: Stage::Downloading });
             if ticker_cancel.load(Ordering::Relaxed) {
@@ -174,10 +202,9 @@ where
         o?;
     }
 
-    // MPEG-TS segments are concatenatable. fMP4/CMAF playlists need a remux pass
-    // (e.g. `ffmpeg -i concat.ts -c copy out.mp4`); see README.
+    // TS segments are byte-concatenatable. fMP4 = init.mp4 + moof/mdat in order.
     cb(Progress { downloaded: done.load(Ordering::Relaxed), total: None, speed_bps: 0, stage: Stage::Merging });
-    let mut out = tokio::fs::File::create(dest).await?;
+    let mut out = tokio::fs::File::create(&dest).await?;
     for i in 0..segments.len() {
         let p = dir.join(format!("{:06}.seg", i));
         let mut src = tokio::fs::File::open(&p).await?;
@@ -188,5 +215,5 @@ where
     ticker.abort();
 
     cb(Progress { downloaded: done.load(Ordering::Relaxed), total: None, speed_bps: 0, stage: Stage::Done });
-    Ok(())
+    Ok((dest, container))
 }

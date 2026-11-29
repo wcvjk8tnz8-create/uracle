@@ -36,3 +36,9 @@ android {
         jniLibs { useLegacyPackaging = true }
     }
 }
+
+dependencies {
+    // ExoPlayer plays MP4 *and* MPEG-TS, so downloaded HLS is viewable too.
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
+}

@@ -2,15 +2,19 @@
 //!
 //! Design goals: fast (parallel ranged segments + parallel HLS segments),
 //! resumable, and legal-by-design (no DRM, no auth bypass, no site scraping).
+//! Every successful download returns the *real* container format so the UI
+//! can show it and pick the right player.
 
 pub mod engine;
 pub mod error;
+pub mod format;
 pub mod hls;
 
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub use error::{Error, Result};
+pub use format::MediaFormat;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Stage {
@@ -48,6 +52,19 @@ impl Default for DownloadOptions {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct DownloadOutcome {
+    /// Actual path on disk (may differ from the requested one: extension fixed).
+    pub path: PathBuf,
+    pub format: MediaFormat,
+}
+
+impl DownloadOutcome {
+    pub fn mime(&self) -> &'static str {
+        self.format.mime()
+    }
+}
+
 /// Download `url` into `dest`. `on_progress` may be called from worker threads.
 pub async fn download<F>(
     url: &str,
@@ -55,14 +72,34 @@ pub async fn download<F>(
     opts: &DownloadOptions,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     on_progress: F,
-) -> Result<()>
+) -> Result<DownloadOutcome>
 where
     F: Fn(Progress) + Send + Sync + 'static,
 {
     let client = engine::build_client(opts)?;
-    if hls::looks_like_hls(url) || engine::content_type_is_hls(&client, url).await? {
-        hls::download_hls(&client, url, dest, opts, cancel, on_progress).await
+    let info = format::probe(&client, url).await;
+
+    if hls::looks_like_hls(url) || info.is_hls {
+        let (path, fmt) = hls::download_hls(&client, url, dest, opts, cancel, on_progress).await?;
+        Ok(DownloadOutcome { path, format: fmt })
     } else {
-        engine::download_direct(&client, url, dest, opts, cancel, on_progress).await
+        let path = engine::download_direct(&client, url, dest, opts, cancel, on_progress, &info).await?;
+        Ok(DownloadOutcome {
+            path,
+            format: info.format.unwrap_or(MediaFormat::Mp4),
+        })
     }
+}
+
+/// Inspect a link without downloading — powers the "new task" filename field.
+pub async fn inspect(url: &str) -> Result<(String, bool, MediaFormat)> {
+    let client = engine::build_client(&DownloadOptions::default())?;
+    let info = format::probe(&client, url).await;
+    let hls = hls::looks_like_hls(url) || info.is_hls;
+    let fmt = if hls {
+        MediaFormat::Mp4
+    } else {
+        info.format.unwrap_or(MediaFormat::Mp4)
+    };
+    Ok((format::suggested_filename(url, &info), hls, fmt))
 }

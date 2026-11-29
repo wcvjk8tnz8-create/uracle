@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use uracle_core::{DownloadOptions, Progress, Stage};
 
-/// Cancel flag of the in-flight download, shared by the C ABI and JNI.
 static ACTIVE: OnceLock<Mutex<Option<Arc<AtomicBool>>>> = OnceLock::new();
 
 fn active_slot() -> &'static Mutex<Option<Arc<AtomicBool>>> {
@@ -18,8 +17,18 @@ fn clear_active() {
     *active_slot().lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-/// Shared synchronous entry point. Returns a JSON result string.
-/// Both `uracle_download` (Swift) and the JNI export (Kotlin) funnel through here.
+fn outcome_json(outcome: &uracle_core::DownloadOutcome) -> String {
+    json!({
+        "ok": true,
+        "path": outcome.path.to_string_lossy(),
+        "format": outcome.format.label(),
+        "ext": outcome.format.extension(),
+        "mime": outcome.mime(),
+        "apple_playable": outcome.format.apple_playable(),
+    })
+    .to_string()
+}
+
 fn run_download<F>(
     url: &str,
     dest: &Path,
@@ -39,7 +48,6 @@ where
         ..DownloadOptions::default()
     };
 
-    // release profile sets panic="abort", so catch_unwind is intentionally absent.
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
         .enable_all()
@@ -54,7 +62,7 @@ where
 
     let outcome = rt.block_on(async {
         match uracle_core::download(url, dest, &opts, cancel, on_progress).await {
-            Ok(()) => json!({"ok":true,"path":dest.to_string_lossy()}).to_string(),
+            Ok(o) => outcome_json(&o),
             Err(e) => json!({"ok":false,"error":e.to_string(),"code":e.code()}).to_string(),
         }
     });
@@ -76,13 +84,11 @@ fn stage_code(s: Stage) -> u8 {
 #[derive(Clone, Copy)]
 pub struct UracleProgressC {
     pub downloaded: u64,
-    /// 0 means unknown (typical for HLS)
     pub total: u64,
     pub speed_bps: u64,
     pub stage: u8,
 }
 
-/// Invoked from Rust worker threads. Never touch UI directly.
 pub type UracleProgressCallback = Option<extern "C" fn(UracleProgressC, *mut c_void)>;
 
 fn to_cstring(s: String) -> *mut c_char {
@@ -91,8 +97,7 @@ fn to_cstring(s: String) -> *mut c_char {
         .into_raw()
 }
 
-/// Synchronous download. Returns a JSON string owned by the caller;
-/// release it with `uracle_free_string`.
+/// Synchronous download. Returns JSON with the real path + detected format.
 ///
 /// # Safety
 /// `url` and `dest` must be valid NUL-terminated UTF-8 pointers.
@@ -137,16 +142,47 @@ pub unsafe extern "C" fn uracle_download(
         );
     };
 
-    to_cstring(run_download(
-        &url,
-        &dest,
-        threads as usize,
-        overwrite != 0,
-        on_progress,
-    ))
+    to_cstring(run_download(&url, &dest, threads as usize, overwrite != 0, on_progress))
 }
 
-/// Ask the in-flight download to stop. Cooperative: checked per chunk.
+/// Inspect a link without downloading. Returns:
+/// `{"ok":true,"suggested_name":"video.mp4","hls":false,"format":"MP4"}`
+///
+/// # Safety
+/// `url` must be a valid NUL-terminated UTF-8 pointer.
+#[no_mangle]
+pub unsafe extern "C" fn uracle_inspect(url: *const c_char) -> *mut c_char {
+    if url.is_null() {
+        return to_cstring(json!({"ok":false,"error":"null pointer"}).to_string());
+    }
+    let url = match CStr::from_ptr(url).to_str() {
+        Ok(v) => v.to_owned(),
+        Err(_) => return to_cstring(json!({"ok":false,"error":"invalid utf8"}).to_string()),
+    };
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+    {
+        Ok(r) => r,
+        Err(e) => return to_cstring(json!({"ok":false,"error":e.to_string()}).to_string()),
+    };
+    let out = rt.block_on(async {
+        match uracle_core::inspect(&url).await {
+            Ok((name, hls, fmt)) => json!({
+                "ok": true,
+                "suggested_name": name,
+                "hls": hls,
+                "format": fmt.label(),
+                "ext": fmt.extension(),
+            })
+            .to_string(),
+            Err(e) => json!({"ok":false,"error":e.to_string()}).to_string(),
+        }
+    });
+    to_cstring(out)
+}
+
 #[no_mangle]
 pub extern "C" fn uracle_request_cancel() {
     if let Some(c) = active_slot()
@@ -159,7 +195,7 @@ pub extern "C" fn uracle_request_cancel() {
 }
 
 /// # Safety
-/// `s` must come from `uracle_download` and must not be freed twice.
+/// `s` must come from `uracle_download` / `uracle_inspect`, freed only once.
 #[no_mangle]
 pub unsafe extern "C" fn uracle_free_string(s: *mut c_char) {
     if !s.is_null() {
@@ -183,8 +219,6 @@ mod android {
 
     static JVM: OnceLock<JavaVM> = OnceLock::new();
 
-    /// Kotlin: `UracleNative.download(url, dest, threads, overwrite, listener)`
-    /// The listener is a `fun interface` with `onProgress(long,long,long,int)`.
     #[no_mangle]
     pub extern "system" fn Java_dev_uracle_UracleNative_download<'local>(
         mut env: JNIEnv<'local>,
@@ -241,6 +275,34 @@ mod android {
         );
         match env.new_string(out) {
             Ok(s) => s.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        }
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_uracle_UracleNative_inspect<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        url: JString<'local>,
+    ) -> jstring {
+        let url: String = match env.get_string(&url) {
+            Ok(s) => s.into(),
+            Err(_) => return std::ptr::null_mut(),
+        };
+        let c = match std::ffi::CString::new(url) {
+            Ok(c) => c,
+            Err(_) => return std::ptr::null_mut(),
+        };
+        let raw = unsafe { super::uracle_inspect(c.as_ptr()) };
+        let s = if raw.is_null() {
+            "{\"ok\":false}".to_string()
+        } else {
+            let v = unsafe { CStr::from_ptr(raw) }.to_string_lossy().into_owned();
+            unsafe { super::uracle_free_string(raw) };
+            v
+        };
+        match env.new_string(s) {
+            Ok(v) => v.into_raw(),
             Err(_) => std::ptr::null_mut(),
         }
     }
