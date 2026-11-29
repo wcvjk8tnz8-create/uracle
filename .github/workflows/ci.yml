@@ -15,6 +15,22 @@ jobs:
       - run: cargo check --workspace --all-targets
       - run: cargo test -p uracle-core
 
+      - run: cargo build --release -p uracle-cli
+      - name: Stage desktop CLI
+        shell: bash
+        run: |
+          mkdir -p dist
+          if [ -f target/release/uracle.exe ]; then
+            cp target/release/uracle.exe dist/
+          else
+            cp target/release/uracle dist/
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uracle-cli-${{ matrix.os }}
+          path: dist/
+          if-no-files-found: error
+
   ios:
     # `macos-14` resolves to `macos-14-arm64-us-default`, which GitHub retired
     # on 2026-11-02. Pin macOS 15 for a stable Xcode / iOS SDK toolchain.
@@ -29,3 +45,23 @@ jobs:
       - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
       - run: cargo build --release --target aarch64-apple-ios -p uracle-ffi
       - run: cargo build --release --target aarch64-apple-ios-sim -p uracle-ffi
+
+      - name: Build UracleCore.xcframework
+        run: |
+          rm -rf ios/UracleCore.xcframework
+          xcodebuild -create-xcframework \
+            -library target/aarch64-apple-ios/release/liburacle_ffi.a -headers include \
+            -library target/aarch64-apple-ios-sim/release/liburacle_ffi.a -headers include \
+            -output ios/UracleCore.xcframework
+      - name: Stage iOS deliverables
+        run: |
+          mkdir -p dist
+          cp -R ios/UracleCore.xcframework dist/
+          cp include/uracle.h include/module.modulemap dist/
+          cp target/aarch64-apple-ios/release/liburacle_ffi.a dist/liburacle_ffi-ios.a
+          cp target/aarch64-apple-ios-sim/release/liburacle_ffi.a dist/liburacle_ffi-ios-sim.a
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uracle-ios-xcframework
+          path: dist/
+          if-no-files-found: error
