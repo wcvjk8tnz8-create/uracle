@@ -497,10 +497,11 @@ pub fn ts_to_mp4_bytes(ts: &[u8], out: &Path) -> Result<()> {
         if p[0] != 0x47 { continue; }
         let pid = pid_of(p);
         let pusi = (p[1] & 0x40) != 0;
+        // adaptation_field_control: bit0 = payload present, bit1 = adaptation present
         let afc = (p[3] >> 4) & 0x03;
-        if (afc & 0x02) == 0 { continue; }
+        if (afc & 0x01) == 0 { continue; }   // adaptation-only packet, no PES bytes
         let mut off = 4usize;
-        if (afc & 0x01) != 0 {
+        if (afc & 0x02) != 0 {
             if off >= 188 { continue; }
             let afl = p[off] as usize;
             off += 1 + afl;
