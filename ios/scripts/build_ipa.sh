@@ -5,9 +5,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT/ios"
 
+echo "== XcodeGen =="
 command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
 xcodegen generate --spec project.yml
 
+echo "== xcodebuild =="
 rm -rf build ipa Uracle-unsigned.ipa
 xcodebuild \
   -project Uracle.xcodeproj \
@@ -15,12 +17,13 @@ xcodebuild \
   -configuration Release \
   -sdk iphoneos \
   -derivedDataPath build \
+  build \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
-  -quiet \
-  build
+  DEVELOPMENT_TEAM=""
 
+echo "== packaging =="
 APP=""
 for a in build/Build/Products/Release-iphoneos/*.app; do
   [ -d "$a" ] && APP="$a" && break

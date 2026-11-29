@@ -71,6 +71,19 @@ jobs:
         run: |
           set -o pipefail
           bash ios/scripts/build_ipa.sh 2>&1 | tee ios/ipa-build.log
+      - name: Annotate IPA build log
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("ios/ipa-build.log")
+          if not p.exists():
+              print("::warning::IPA LOG: (no log file)")
+          else:
+              for i, line in enumerate(p.read_text(errors="replace").splitlines()[:80]):
+                  s = line.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                  print(f"::warning::IPA{i:03d}: {s}")
+          PY
       - name: Upload IPA build log
         if: always()
         uses: actions/upload-artifact@v4
