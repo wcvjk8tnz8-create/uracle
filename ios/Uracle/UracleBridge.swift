@@ -41,7 +41,7 @@ struct SavedFile: Identifiable, Hashable {
     }
     var applePlayable: Bool { ["mp4", "mov", "m4v", "mp3", "m4a", "aac"].contains(ext) }
     var size: Int64 {
-        (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { $0 } ?? 0
+        Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { $0 } ?? 0)
     }
 }
 

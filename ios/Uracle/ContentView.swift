@@ -4,7 +4,7 @@ struct DownloadTask: Identifiable {
     let id = UUID()
     let url: String
     let name: String
-    let format: String
+    var format: String
     var state: String
     var fraction: Double
     var speed: Int64
@@ -84,7 +84,9 @@ struct ContentView: View {
             }
             .navigationTitle("Uracle")
             .toolbar {
-                Button("清除紀錄", systemImage: "trash") { tasks.removeAll() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("清除紀錄", systemImage: "trash") { tasks.removeAll() }
+                }
             }
         } detail: {
             List {
@@ -123,7 +125,9 @@ struct ContentView: View {
             .overlay { if files.isEmpty { ContentUnavailableView("還沒有檔案", systemImage: "tray") } }
             .navigationTitle("檔案庫")
             .toolbar {
-                Button("重新整理", systemImage: "arrow.clockwise") { refresh() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("重新整理", systemImage: "arrow.clockwise") { refresh() }
+                }
             }
         }
         .onAppear(perform: refresh)

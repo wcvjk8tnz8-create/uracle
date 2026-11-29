@@ -160,6 +160,27 @@ jobs:
         run: |
           set -o pipefail
           cd android && gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee ../android-gradle.log
+      - name: Annotate Gradle log
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android-gradle.log")
+          if not p.exists():
+              print("::warning::GRADLE LOG: (no log file)")
+          else:
+              lines = p.read_text(errors="replace").splitlines()
+              keys = ("error", "failed", "failure", "unresolved", "cannot",
+                      "what went wrong", "could not", "e: ", "> task :failed")
+              picked = [l for l in lines if any(k in l.lower() for k in keys)]
+              picked += lines[-25:]
+              seen = list(dict.fromkeys(picked))
+              for g in range(0, min(len(seen), 80), 8):
+                  body = "%0A".join(
+                      x.replace("%", "%25").replace("\r", "%0D") for x in seen[g:g + 8]
+                  )
+                  print(f"::warning::GRADLE[{g // 8}]: {body}")
+          PY
       - name: Upload Gradle log
         if: always()
         uses: actions/upload-artifact@v4
