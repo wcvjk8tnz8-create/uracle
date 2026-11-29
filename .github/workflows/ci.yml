@@ -68,7 +68,16 @@ jobs:
       - name: Install XcodeGen
         run: command -v xcodegen || brew install xcodegen
       - name: Build unsigned IPA
-        run: bash ios/scripts/build_ipa.sh
+        run: |
+          set -o pipefail
+          bash ios/scripts/build_ipa.sh 2>&1 | tee ios/ipa-build.log
+      - name: Upload IPA build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uracle-ios-build-log
+          path: ios/ipa-build.log
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: uracle-ios-unsigned-ipa
@@ -77,6 +86,9 @@ jobs:
 
   android:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -88,21 +100,47 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - uses: android-actions/setup-android@v3
+      - name: Locate Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null || echo "(no preinstalled ndk)"
+          ls "$ANDROID_HOME/cmdline-tools" 2>/dev/null || echo "(no cmdline-tools dir)"
+          command -v sdkmanager || true
       - name: Install Android SDK packages
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "platforms;android-35" "build-tools;35.0.0" "platform-tools" \
-            "ndk;27.0.12077973" > /dev/null
+          SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SM" ] || SM="$(command -v sdkmanager)"
+          yes | "$SM" --licenses > /dev/null || true
+          "$SM" "platforms;android-35" "build-tools;35.0.0" "platform-tools" > /dev/null
+          if ! ls "$ANDROID_HOME"/ndk/*/toolchains/llvm/prebuilt/*/bin/clang > /dev/null 2>&1; then
+            "$SM" "ndk;27.0.12077973" > /dev/null
+          fi
       - name: Rust Android targets
         run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked --quiet
       - name: Cross-compile native libs
-        run: bash scripts/build_android_libs.sh
+        run: |
+          set -o pipefail
+          bash scripts/build_android_libs.sh 2>&1 | tee android-native.log
+      - name: Upload native build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uracle-android-native-log
+          path: android-native.log
+          if-no-files-found: ignore
       - name: Assemble debug APK
-        run: cd android && gradle assembleDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          cd android && gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee ../android-gradle.log
+      - name: Upload Gradle log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uracle-android-gradle-log
+          path: android-gradle.log
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: uracle-android-apk
