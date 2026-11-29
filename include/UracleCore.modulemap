@@ -1,0 +1,8 @@
+// Optional: only needed if you want `import UracleCore` from Swift.
+// Keep this filename (NOT `module.modulemap`) so clang does not auto-load it:
+// the SwiftUI shell uses a bridging header with a plain #include instead, and
+// two auto-loaded copies (repo + XCFramework headers) cause a module redefinition.
+module UracleCore {
+    header "uracle.h"
+    export *
+}

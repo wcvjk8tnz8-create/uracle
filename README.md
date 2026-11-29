@@ -60,7 +60,7 @@ The APK is debug-signed and installs directly via `adb install`.
 | `crates/uracle-core` | engine, HLS, errors, progress |
 | `crates/uracle-ffi` | C ABI + JNI → staticlib / XCFramework / `.so` |
 | `crates/uracle-cli` | desktop CLI |
-| `include/` | `uracle.h` + module map for Swift |
+| `include/` | `uracle.h` + optional module map |
 | `ios/` | XcodeGen spec, SwiftUI sources, icon set, IPA scripts |
 | `android/` | Gradle (Kotlin DSL) + Kotlin Activity |
 
