@@ -128,7 +128,7 @@ struct ContentView: View {
         HStack(spacing: 12) {
             Image(systemName: f.applePlayable ? "play.rectangle.fill" : "doc.questionmark")
                 .font(.title2)
-                .foregroundStyle(f.applePlayable ? .accent : .orange)
+                .foregroundStyle(f.applePlayable ? Color.accentColor : Color.orange)
                 .frame(width: 34)
             VStack(alignment: .leading, spacing: 3) {
                 Text(f.name).lineLimit(1).font(.subheadline)
