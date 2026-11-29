@@ -83,9 +83,19 @@ jobs:
           if not p.exists():
               print("::warning::IPA LOG: (no log file)")
           else:
-              for i, line in enumerate(p.read_text(errors="replace").splitlines()[:80]):
-                  s = line.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-                  print(f"::warning::IPA{i:03d}: {s}")
+              lines = p.read_text(errors="replace").splitlines()
+              keys = ("error", "warning", "failed", "fatal", "no such",
+                      "undefined", "cannot", "ld:", "clang:", "swiftc:", "note:")
+              picked = [l for l in lines if any(k in l.lower() for k in keys)]
+              picked += lines[-30:]
+              seen = list(dict.fromkeys(picked))
+              # GitHub caps annotations at 10 per step, so pack 8 lines into each.
+              for g in range(0, min(len(seen), 80), 8):
+                  chunk = seen[g:g + 8]
+                  body = "%0A".join(
+                      x.replace("%", "%25").replace("\r", "%0D") for x in chunk
+                  )
+                  print(f"::warning::IPA[{g // 8}]: {body}")
           PY
       - name: Upload IPA build log
         if: always()
