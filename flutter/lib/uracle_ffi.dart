@@ -107,16 +107,11 @@ class UracleFfi {
   /// but fall back to the Flutter AOT framework if the linker placed it there.
   static DynamicLibrary _openIos() {
     const names = [
+      'UracleCore.framework/UracleCore',
+      'Frameworks/UracleCore.framework/UracleCore',
       'App.framework/App',
       'Frameworks/App.framework/App',
-      'UracleCore.framework/UracleCore',
     ];
-    try {
-      final p = DynamicLibrary.process();
-      if (p.providesSymbol('uracle_version')) return p;
-    } catch (_) {
-      // fall through
-    }
     for (final name in names) {
       try {
         final lib = DynamicLibrary.open(name);
@@ -124,6 +119,12 @@ class UracleFfi {
       } catch (_) {
         // try next candidate
       }
+    }
+    try {
+      final p = DynamicLibrary.process();
+      if (p.providesSymbol('uracle_version')) return p;
+    } catch (_) {
+      // fall through
     }
     throw StateError(
       'Rust core not linked: uracle_version symbol not found. '

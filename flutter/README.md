@@ -22,7 +22,7 @@ UI polls it every 200 ms. The blocking `uracle_download` runs in `Isolate.run`.
 
 | Platform | Loading |
 |---|---|
-| iOS / iPadOS | `DynamicLibrary.process()` — static lib linked into Runner via CocoaPods (`-all_load`) |
+| iOS / iPadOS | `DynamicLibrary.open('UracleCore.framework/UracleCore')` — Rust static archive is force-loaded into a real dynamic framework |
 | Android | `DynamicLibrary.open('liburacle_ffi.so')` from `jniLibs` |
 | Linux / macOS / Windows | dynamic library next to the bundle |
 

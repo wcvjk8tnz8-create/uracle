@@ -157,12 +157,32 @@ jobs:
         run: |
           cargo build --release --target aarch64-apple-ios -p uracle-ffi
           cargo build --release --target aarch64-apple-ios-sim -p uracle-ffi
-      - name: Build XCFramework
+      - name: Build dynamic UracleCore.framework
         run: |
-          rm -rf flutter/ios/native/UracleCore.xcframework
+          set -euo pipefail
+          DEV_SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          SIM_SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          make_fw() {
+            local out="$1" rust_target="$2" sdk="$3" triple="$4"
+            local fw="$out/UracleCore.framework"
+            mkdir -p "$fw/Headers"
+            cp include/uracle.h "$fw/Headers/"
+            python3 -c 'import plistlib,sys; plistlib.dump({"CFBundleIdentifier":"dev.uracle.core","CFBundleExecutable":"UracleCore","CFBundleName":"UracleCore","CFBundlePackageType":"FMWK","CFBundleShortVersionString":"0.1.0","CFBundleVersion":"1","MinimumOSVersion":"17.0"}, open(sys.argv[1],"wb"))' "$fw/Info.plist"
+            # Force-load the whole Rust archive into a dylib so every C ABI
+            # symbol is exported to dart:ffi (no dead-strip, no pod guessing).
+            clang -dynamiclib -target "$triple" -isysroot "$sdk" \
+              -install_name @rpath/UracleCore.framework/UracleCore \
+              -Wl,-force_load,"target/$rust_target/release/liburacle_ffi.a" \
+              -framework Foundation -framework Security -framework CoreFoundation \
+              -lc++ -lresolv -o "$fw/UracleCore"
+            file "$fw/UracleCore"
+          }
+          rm -rf fw_device fw_sim flutter/ios/native/UracleCore.xcframework
+          make_fw fw_device aarch64-apple-ios "$DEV_SDK" arm64-apple-ios17.0
+          make_fw fw_sim aarch64-apple-ios-sim "$SIM_SDK" arm64-apple-ios17.0-simulator
           xcodebuild -create-xcframework \
-            -library target/aarch64-apple-ios/release/liburacle_ffi.a -headers include \
-            -library target/aarch64-apple-ios-sim/release/liburacle_ffi.a -headers include \
+            -framework fw_device/UracleCore.framework \
+            -framework fw_sim/UracleCore.framework \
             -output flutter/ios/native/UracleCore.xcframework
       - name: Prepare Flutter shell + pods
         run: |
@@ -189,20 +209,16 @@ jobs:
           import glob, zipfile
           ipa = glob.glob('dist/*.ipa')[0]
           z = zipfile.ZipFile(ipa)
-          b = z.read('Payload/Runner.app/Runner')
-          markers = [b'uracle_download', b'uracle_progress', b'DRM-protected', b'master playlist has no variants']
+          fw = 'Payload/Runner.app/Frameworks/UracleCore.framework/UracleCore'
+          if fw not in z.namelist():
+              raise SystemExit('RUST LINK FAIL: UracleCore.framework not embedded in IPA')
+          b = z.read(fw)
+          markers = [b'uracle_download', b'uracle_inspect', b'uracle_progress', b'DRM-protected']
           hits = [m.decode() for m in markers if m in b]
-          print('RUST LINK DIAG: Runner binary', len(b), 'bytes')
-          print('RUST LINK DIAG: markers present', hits)
-          for i in z.infolist():
-              if i.file_size > 100000:
-                  d = z.read(i)
-                  if b'DRM-protected' in d and b'no H.264 video found' in d:
-                      print('RUST LINK DIAG: Rust payload lives in', i.filename, i.file_size)
-          rusty = b'DRM-protected' in b or len(b) > 1_000_000
-          if not rusty:
-              raise SystemExit('RUST LINK FAIL: archive not loaded into Runner executable')
-          print('OK: Rust core linked into Runner')
+          print('RUST LINK DIAG: framework', len(b), 'bytes; symbols present', hits)
+          if len(hits) < 3:
+              raise SystemExit('RUST LINK FAIL: C ABI symbols missing from framework')
+          print('OK: Rust core embedded as a dynamic framework')
           PY
       - name: Annotate Flutter logs
         if: always()
