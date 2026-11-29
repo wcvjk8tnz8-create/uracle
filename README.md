@@ -1,113 +1,97 @@
 # Uracle
 
-A fast, cross-platform downloader: one Rust core, thin native shells.
-The mobile UI borrows the parts of FluxDown that matter most: an editable
-**new-task sheet**, a **task queue with progress**, a **file library with
-built-in preview**, and **automatic container detection**.
+A fast, cross-platform downloader: **one Rust core, one Flutter UI**.
+Every video download lands as a **standard MP4**.
 
 ```
-                 ┌──────────────────────┐
-  SwiftUI (iOS)  │  uracle-core (Rust)  │  CLI (desktop)
-  Kotlin (And.)  │  tokio + reqwest     │
-  C ABI / JNI    └──────────────────────┘
+  Flutter (iOS/iPadOS/Android/desktop)   uracle-cli (desktop)
+        │ dart:ffi (no platform channels)      │
+        └──────────────┬──────────────────────┘
+                       ▼
+        uracle-ffi  (C ABI + JNI + progress snapshot)
+                       ▼
+        uracle-core (tokio + reqwest + pure-Rust MP4 remux)
 ```
+
+## MP4, always
+
+Earlier versions just concatenated HLS segments: MPEG-TS segments produced a
+`.ts` (unplayable by AVFoundation) and fMP4 produced a fragmented MP4 that
+many players rejected. Now `uracle-core/src/remux.rs` lifts H.264 + AAC out of
+those containers and writes a real single-file MP4 with `ftyp/mdat/moov` and
+a complete `stbl` (`stts/stss/stsc/stsz/stco`):
+
+| Input | Output |
+|---|---|
+| HLS with MPEG-TS segments | `.mp4` (H.264 + AAC remuxed) |
+| HLS with `#EXT-X-MAP` fMP4 segments | `.mp4` (moof samples rewritten, `mvex` dropped) |
+| Direct `video/mp2t` link | `.mp4` |
+| Direct MP4 / MOV / WebM link | unchanged, with a real extension |
+
+No ffmpeg, no re-encoding, no new crate dependencies. Encrypted/DRM, live
+playlists and HEVC TS return explicit errors instead of a broken file.
+
+Verified by CI unit tests: the muxer emits `ftyp/moov/mdat/avc1/stco`, and a
+synthetic MPEG-TS is demuxed into a playable MP4.
 
 ## Why it is fast
 
-- **Parallel ranged requests** — up to 32 HTTP `Range` segments per file.
-- **Parallel HLS segments** — VOD `.m3u8` chunks fetched concurrently.
-- **Resumable** — completed `.partN` files are reused on retry.
-- **Zero OpenSSL** — `rustls-tls` + bundled roots on iOS and Android.
-- Fat LTO, single codegen unit, stripped symbols in `release`.
+- Up to 32 parallel HTTP `Range` segments; parallel HLS segment fetch.
+- Resumable `.partN` files; `rustls-tls` with bundled roots.
+- Fat LTO, single codegen unit, stripped symbols.
+- No DRM / auth bypass / site scraping → small and store-friendly.
 
-No site extractors, no DRM, no auth bypass → small, auditable, store-friendly.
-See [NOTICE.md](NOTICE.md).
+## The Flutter app
 
-## Formats — the important part
+`flutter/` is a single Dart codebase for iOS/iPadOS, Android and desktop:
+new-task sheet with link probing, 1–32 connections, task queue with
+live progress, file library with format labels, and a `video_player` preview.
 
-Previously a URL like `/video?id=123` produced a file literally called
-`video`, so the OS could not identify it and no player would open it. Now:
+`dart:ffi` binds directly to the Rust C ABI — **no Kotlin or Swift UI code**.
+Rust keeps a mutex-protected progress snapshot that Dart polls (ffi callbacks
+cannot be invoked from Tokio worker threads). The blocking download runs in
+`Isolate.run`.
 
-1. `uracle-core::format` probes `Content-Type` / `Content-Disposition`
-   (HEAD, falling back to a 1-byte ranged GET) **before** writing.
-2. The saved file always gets a real extension matching the bytes:
-   `.mp4 .mov .m4v .webm .mkv .ts .mp3 .m4a .aac .3gp`.
-3. HLS output is named after the **actual segment container**:
-   - `#EXT-X-MAP` / `.m4s` → `init.mp4` + fragments concatenated → **`.mp4`**
-     (fragmented MP4 plays natively in AVPlayer, no transcoding).
-   - MPEG-TS segments → **`.ts`** (MPEG-TS, not "no format").
-4. The CLI optionally remuxes `.ts` → `.mp4` with a local `ffmpeg`
-   (`-c copy -movflags +faststart`), like FluxDown's managed components.
-   `--no-remux` keeps the TS.
-5. `uracle_inspect` returns the suggested filename + format so both apps
-   prefill the new-task form.
+## Artifacts
 
-| Container | iOS in-app | Android in-app |
-|---|---|---|
-| MP4 / MOV / M4V | AVPlayer ✅ | Media3 ✅ |
-| MPEG-TS (`.ts`) | AVFoundation cannot play TS → share to VLC | Media3 TsExtractor ✅ |
-| WebM / MKV | share | Media3 ✅ |
+CI builds on every push to `main`:
 
-## Built-in preview
+| Artifact | What |
+|---|---|
+| `uracle-ios-unsigned-ipa` | Flutter iOS/iPadOS IPA (unsigned) |
+| `uracle-android-apk` | Flutter Android debug APK |
+| `uracle-cli-*` | Rust CLI for Ubuntu / macOS / Windows |
 
-- **iOS**: tap a file → `VideoPlayer` (AVKit); TS files open a share sheet so
-  VLC / another player can take them. Swipe to share or delete.
-- **Android**: tap a file → Media3 ExoPlayer; long-press to delete. Files are
-  written to `getExternalFilesDir(MOVIES)` and scanned into MediaStore so the
-  system gallery / players see them too.
+Artifacts sit at the bottom of each Actions run. The `binaries` branch carries
+permanent direct links:
+[IPA](https://raw.githubusercontent.com/wcvjk8tnz8-create/uracle/binaries/dist/Uracle-unsigned.ipa) ·
+[APK](https://raw.githubusercontent.com/wcvjk8tnz8-create/uracle/binaries/dist/uracle-android-debug.apk)
 
-## Platform matrix
+The iOS IPA is unsigned: re-sign with AltStore / Sideloadly / a Developer
+account before installing on a real device. The APK is debug-signed.
 
-| Platform | Shell | CI artifact |
-|---|---|---|
-| macOS / Windows / Linux | `uracle` CLI | `uracle-cli-*` |
-| iOS / iPadOS 17+ | SwiftUI + XCFramework | `uracle-ios-unsigned-ipa` |
-| iOS static libs | — | `uracle-ios-xcframework` |
-| Android 8+ | Kotlin + JNI | `uracle-android-apk` |
-
-**Artifacts are at the bottom of each Actions run page.** CI also force-pushes
-the IPA + APK to the `binaries` branch for permanent direct links.
-
-## Quick start
+## Build locally
 
 ```bash
-# desktop
 cargo build --release -p uracle-cli
-./target/release/uracle "https://example.com/v.mp4" -o v.mp4 -t 16
+./target/release/uracle "https://example.com/v.m3u8" -o v.mp4 -t 16
 
-# iOS / iPadOS  (macOS + Xcode)
-bash ios/scripts/build_xcframework.sh
-bash ios/scripts/build_ipa.sh
-
-# Android  (NDK + JDK 17)
-bash scripts/build_android_libs.sh
-cd android && ./gradlew assembleDebug
+# see flutter/README.md for iOS / Android / desktop builds
 ```
-
-The IPA is unsigned (re-sign with AltStore / Sideloadly / a Developer account);
-the APK is debug-signed and installs via `adb install`.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `crates/uracle-core` | engine, HLS, `format` detection, errors |
-| `crates/uracle-ffi` | C ABI + JNI → staticlib / XCFramework / `.so` |
-| `crates/uracle-cli` | desktop CLI with optional ffmpeg remux |
-| `include/` | `uracle.h` + optional module map |
-| `ios/` | XcodeGen spec, SwiftUI sources, icon set, IPA scripts |
-| `android/` | Gradle (Kotlin DSL) + Kotlin Activity + Media3 player |
+| `crates/uracle-core` | engine, HLS, format probe, **MP4 remux** |
+| `crates/uracle-ffi` | C ABI + JNI + `uracle_progress` snapshot |
+| `crates/uracle-cli` | desktop CLI |
+| `flutter/` | one Dart app for all platforms |
+| `scripts/` | XCFramework / .so / Flutter shell builders |
+| `include/` | `uracle.h` |
 
-## Known limits
-
-- Encrypted / DRM playlists and live streams are refused explicitly.
-- iOS AVFoundation cannot play MPEG-TS; `.ts` files are clearly labelled and
-  handed to another app. No ffmpeg binary is bundled on mobile.
-- Cancellation is cooperative per chunk.
-- Browser sniffing, BitTorrent / eD2K / DASH and RSS automation (FluxDown
-  features) are intentionally out of scope — this stays a transport tool.
-- The scaffolding sandbox has no Rust toolchain; CI verifies all five
-  desktop/mobile targets.
+`ios/`, `android/` and the desktop CLI are retained as legacy/native
+reference; the shipped mobile apps are Flutter.
 
 ## Publishing
 
@@ -118,4 +102,4 @@ bash scripts/publish.sh
 
 ## License
 
-MIT for the code. Artwork is excluded — see [NOTICE.md](NOTICE.md).
+MIT for the code. Artwork excluded — see [NOTICE.md](NOTICE.md).

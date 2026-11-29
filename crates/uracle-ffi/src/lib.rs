@@ -8,9 +8,24 @@ use std::sync::{Arc, Mutex, OnceLock};
 use uracle_core::{DownloadOptions, Progress, Stage};
 
 static ACTIVE: OnceLock<Mutex<Option<Arc<AtomicBool>>>> = OnceLock::new();
+/// Latest progress, readable from any thread. Dart/Flutter polls this instead
+/// of taking a callback: dart:ffi callbacks cannot be invoked from Rust worker
+/// threads, so a plain pollable snapshot is the safe cross-thread contract.
+static PROGRESS: OnceLock<Mutex<UracleProgressC>> = OnceLock::new();
 
 fn active_slot() -> &'static Mutex<Option<Arc<AtomicBool>>> {
     ACTIVE.get_or_init(|| Mutex::new(None))
+}
+
+fn progress_slot() -> &'static Mutex<UracleProgressC> {
+    PROGRESS.get_or_init(|| {
+        Mutex::new(UracleProgressC {
+            downloaded: 0,
+            total: 0,
+            speed_bps: 0,
+            stage: 0,
+        })
+    })
 }
 
 fn clear_active() {
@@ -58,6 +73,19 @@ where
             clear_active();
             return json!({"ok":false,"error":e.to_string()}).to_string();
         }
+    };
+
+    let on_progress = move |p: Progress| {
+        *progress_slot().lock().unwrap_or_else(|e| e.into_inner()) = UracleProgressC {
+            downloaded: p.downloaded,
+            total: p.total.unwrap_or(0),
+            speed_bps: p.speed_bps,
+            stage: stage_code(p.stage),
+        };
+        on_progress(p);
+    };
+    *progress_slot().lock().unwrap_or_else(|e| e.into_inner()) = UracleProgressC {
+        downloaded: 0, total: 0, speed_bps: 0, stage: 0,
     };
 
     let outcome = rt.block_on(async {
@@ -192,6 +220,21 @@ pub extern "C" fn uracle_request_cancel() {
     {
         c.store(true, Ordering::Relaxed);
     }
+}
+
+/// Snapshot of the current download, safe to call from any thread at any time.
+/// Returns 1 on success, 0 if `out` is null. Used by Flutter's polling timer.
+///
+/// # Safety
+/// `out` must point to a valid `UracleProgressC`.
+#[no_mangle]
+pub unsafe extern "C" fn uracle_progress(out: *mut UracleProgressC) -> u8 {
+    if out.is_null() {
+        return 0;
+    }
+    let p = *progress_slot().lock().unwrap_or_else(|e| e.into_inner());
+    *out = p;
+    1
 }
 
 /// # Safety

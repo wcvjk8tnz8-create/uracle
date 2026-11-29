@@ -48,16 +48,6 @@ jobs:
               )
               print(f"::error::RUST[{g // 8}]: {body}")
           PYCODE
-      - name: Upload Rust logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: uracle-rust-log-${{ matrix.os }}
-          path: |
-            cargo-check.log
-            cargo-test.log
-          if-no-files-found: ignore
-
       - run: cargo build --release -p uracle-cli
       - name: Stage desktop CLI
         shell: bash
@@ -74,108 +64,27 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  ios:
-    # `macos-14` resolves to `macos-14-arm64-us-default`, retired 2026-11-02.
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Verify iOS SDKs
-        run: |
-          xcrun --sdk iphoneos --show-sdk-path
-          xcrun --sdk iphonesimulator --show-sdk-path
-      - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-      - run: cargo build --release --target aarch64-apple-ios -p uracle-ffi
-      - run: cargo build --release --target aarch64-apple-ios-sim -p uracle-ffi
-
-      - name: Build UracleCore.xcframework
-        run: |
-          rm -rf ios/UracleCore.xcframework
-          xcodebuild -create-xcframework \
-            -library target/aarch64-apple-ios/release/liburacle_ffi.a -headers include \
-            -library target/aarch64-apple-ios-sim/release/liburacle_ffi.a -headers include \
-            -output ios/UracleCore.xcframework
-      - name: Stage iOS deliverables
-        run: |
-          mkdir -p dist
-          cp -R ios/UracleCore.xcframework dist/
-          cp include/uracle.h include/UracleCore.modulemap dist/
-          cp target/aarch64-apple-ios/release/liburacle_ffi.a dist/liburacle_ffi-ios.a
-          cp target/aarch64-apple-ios-sim/release/liburacle_ffi.a dist/liburacle_ffi-ios-sim.a
-      - uses: actions/upload-artifact@v4
-        with:
-          name: uracle-ios-xcframework
-          path: dist/
-          if-no-files-found: error
-
-      - name: Install XcodeGen
-        run: command -v xcodegen || brew install xcodegen
-      - name: Build unsigned IPA
-        run: |
-          set -o pipefail
-          bash ios/scripts/build_ipa.sh 2>&1 | tee ios/ipa-build.log
-      - name: Annotate IPA build log
-        if: always()
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("ios/ipa-build.log")
-          if not p.exists():
-              print("::warning::IPA LOG: (no log file)")
-          else:
-              lines = p.read_text(errors="replace").splitlines()
-              keys = ("error", "warning", "failed", "fatal", "no such",
-                      "undefined", "cannot", "ld:", "clang:", "swiftc:", "note:")
-              picked = [l for l in lines if any(k in l.lower() for k in keys)]
-              picked += lines[-30:]
-              seen = list(dict.fromkeys(picked))
-              # GitHub caps annotations at 10 per step, so pack 8 lines into each.
-              for g in range(0, min(len(seen), 80), 8):
-                  chunk = seen[g:g + 8]
-                  body = "%0A".join(
-                      x.replace("%", "%25").replace("\r", "%0D") for x in chunk
-                  )
-                  print(f"::warning::IPA[{g // 8}]: {body}")
-          PY
-      - name: Upload IPA build log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: uracle-ios-build-log
-          path: ios/ipa-build.log
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        with:
-          name: uracle-ios-unsigned-ipa
-          path: ios/Uracle-unsigned.ipa
-          if-no-files-found: error
-
-  android:
+  flutter_android:
     runs-on: ubuntu-latest
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          cache: true
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Locate Android SDK
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null || echo "(no preinstalled ndk)"
-          ls "$ANDROID_HOME/cmdline-tools" 2>/dev/null || echo "(no cmdline-tools dir)"
-          command -v sdkmanager || true
-      - name: Install Android SDK packages
+      - uses: android-actions/setup-android@v3
+      - name: Android SDK + NDK
         run: |
           SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          [ -x "$SM" ] || SM="$(command -v sdkmanager)"
           yes | "$SM" --licenses > /dev/null || true
           "$SM" "platforms;android-35" "build-tools;35.0.0" "platform-tools" > /dev/null
           if ! ls "$ANDROID_HOME"/ndk/*/toolchains/llvm/prebuilt/*/bin/clang > /dev/null 2>&1; then
@@ -183,59 +92,99 @@ jobs:
           fi
       - name: Rust Android targets
         run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-      - name: Install cargo-ndk
+      - name: cargo-ndk
         run: cargo install cargo-ndk --locked --quiet
-      - name: Cross-compile native libs
+      - name: Prepare Flutter shell + pub get
+        run: |
+          bash scripts/prepare_flutter_android.sh
+          cd flutter && flutter pub get
+      - name: Build liburacle_ffi.so
         run: |
           set -o pipefail
-          bash scripts/build_android_libs.sh 2>&1 | tee android-native.log
-      - name: Upload native build log
+          URACLE_JNI_DIR="$PWD/flutter/android/app/src/main/jniLibs" \
+            bash scripts/build_android_libs.sh 2>&1 | tee android-native.log
+      - name: Assemble APK
+        run: |
+          set -o pipefail
+          cd flutter && flutter build apk --debug 2>&1 | tee ../flutter-android.log
+      - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: uracle-android-native-log
-          path: android-native.log
-          if-no-files-found: ignore
-      - name: Assemble debug APK
-        run: |
-          set -o pipefail
-          cd android && gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee ../android-gradle.log
-      - name: Annotate Gradle log
-        if: always()
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("android-gradle.log")
-          if not p.exists():
-              print("::warning::GRADLE LOG: (no log file)")
-          else:
-              lines = p.read_text(errors="replace").splitlines()
-              keys = ("error", "failed", "failure", "unresolved", "cannot",
-                      "what went wrong", "could not", "e: ", "> task :failed")
-              picked = [l for l in lines if any(k in l.lower() for k in keys)]
-              picked += lines[-25:]
-              seen = list(dict.fromkeys(picked))
-              for g in range(0, min(len(seen), 80), 8):
-                  body = "%0A".join(
-                      x.replace("%", "%25").replace("\r", "%0D") for x in seen[g:g + 8]
-                  )
-                  print(f"::warning::GRADLE[{g // 8}]: {body}")
-          PY
-      - name: Upload Gradle log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: uracle-android-gradle-log
-          path: android-gradle.log
+          name: uracle-flutter-android-log
+          path: |
+            android-native.log
+            flutter-android.log
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: uracle-android-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: flutter/build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
 
+  flutter_ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Rust iOS targets
+        run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+      - name: Build static libs
+        run: |
+          cargo build --release --target aarch64-apple-ios -p uracle-ffi
+          cargo build --release --target aarch64-apple-ios-sim -p uracle-ffi
+      - name: Build XCFramework
+        run: |
+          rm -rf flutter/ios/native/UracleCore.xcframework
+          xcodebuild -create-xcframework \
+            -library target/aarch64-apple-ios/release/liburacle_ffi.a -headers include \
+            -library target/aarch64-apple-ios-sim/release/liburacle_ffi.a -headers include \
+            -output flutter/ios/native/UracleCore.xcframework
+      - name: Prepare Flutter shell + pods
+        run: |
+          bash scripts/prepare_flutter_ios.sh
+          cd flutter && flutter pub get
+      - name: Build unsigned IPA
+        run: |
+          set -o pipefail
+          cd flutter && flutter build ipa --no-codesign 2>&1 | tee ../flutter-ios.log
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uracle-flutter-ios-log
+          path: flutter-ios.log
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uracle-ios-unsigned-ipa
+          path: flutter/build/ios/ipa/*.ipa
+          if-no-files-found: error
+
+  flutter_linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          cache: true
+      - name: Desktop toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+      - name: Prepare + build Linux desktop
+        run: |
+          bash scripts/prepare_flutter_linux.sh
+          cd flutter && flutter pub get && flutter build linux --debug
+
   publish:
-    needs: [ios, android]
+    needs: [flutter_ios, flutter_android]
     if: ${{ success() }}
     runs-on: ubuntu-latest
     permissions:
@@ -253,6 +202,7 @@ jobs:
       - name: Normalise names
         run: |
           ls -lh dist
+          for f in dist/*.ipa; do [ -f "$f" ] && mv "$f" dist/Uracle-unsigned.ipa; done
           [ -f dist/app-debug.apk ] && mv dist/app-debug.apk dist/uracle-android-debug.apk || true
       - name: Publish binaries branch
         run: |
@@ -260,5 +210,5 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B binaries
           git add -f dist/
-          git commit -m "ci: publish unsigned IPA and debug APK" || echo "nothing to commit"
+          git commit -m "ci: publish Flutter IPA and APK" || echo "nothing to commit"
           git push --force origin binaries

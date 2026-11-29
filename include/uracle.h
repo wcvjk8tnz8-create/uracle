@@ -20,6 +20,7 @@ char *uracle_download(const char *url, const char *dest, uint32_t threads,
                       uint8_t overwrite, UracleProgressCallback cb, void *userdata);
 /* Returns JSON with a suggested filename and format, no download. */
 char *uracle_inspect(const char *url);
+int   uracle_progress(UracleProgressC *out);
 void  uracle_request_cancel(void);
 void  uracle_free_string(char *s);
 const char *uracle_version(void);
