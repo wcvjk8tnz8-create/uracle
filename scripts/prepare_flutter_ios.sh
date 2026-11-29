@@ -19,7 +19,7 @@ p = Path("ios/Podfile")
 t = p.read_text()
 needle = "target 'Runner' do\n"
 assert needle in t, "Runner target block missing"
-t = t.replace(needle, needle + "  pod 'UracleCore', :path => '../native'\n", 1)
+t = t.replace(needle, needle + "  pod 'UracleCore', :path => 'native'\n", 1)
 
 # Extend the EXISTING post_install; a second one would silently replace it
 # and break Flutter's own build settings hook.
