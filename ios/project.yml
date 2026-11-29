@@ -1,0 +1,30 @@
+# XcodeGen spec: `brew install xcodegen && xcodegen generate --spec project.yml`
+name: Uracle
+options:
+  bundleIdPrefix: dev.uracle
+  deploymentTarget:
+    iOS: "17.0"
+  groupSortPosition: top
+targets:
+  Uracle:
+    type: application
+    platform: iOS
+    sources:
+      - path: Uracle
+    info:
+      path: Uracle/Info.plist
+    dependencies:
+      - framework: UracleCore.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.uracle.app
+        TARGETED_DEVICE_FAMILY: "1,2"   # 1 = iPhone, 2 = iPad
+        SWIFT_VERSION: "5.9"
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        OTHER_LDFLAGS: "-ObjC"
+        FRAMEWORK_SEARCH_PATHS: "$(PROJECT_DIR)"
+        HEADER_SEARCH_PATHS: "$(PROJECT_DIR)/../include"
+        SWIFT_OBJC_BRIDGING_HEADER: "$(PROJECT_DIR)/Uracle/Uracle-Bridging-Header.h"
+        UIFileSharingEnabled: YES
+        LSSupportsOpeningDocumentsInPlace: YES

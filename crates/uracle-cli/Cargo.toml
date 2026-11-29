@@ -1,0 +1,15 @@
+[package]
+name = "uracle-cli"
+description = "Desktop CLI: macOS / Windows / Linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "uracle"
+path = "src/main.rs"
+
+[dependencies]
+uracle-core = { path = "../uracle-core" }
+tokio = { workspace = true, features = ["signal"] }
+tracing-subscriber.workspace = true

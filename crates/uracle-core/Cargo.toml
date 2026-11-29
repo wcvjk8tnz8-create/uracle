@@ -1,0 +1,16 @@
+[package]
+name = "uracle-core"
+description = "Fast, legal-by-design download engine: ranged HTTP + parallel HLS segments"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio.workspace = true
+reqwest.workspace = true
+futures.workspace = true
+bytes.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+url.workspace = true
+tracing.workspace = true

@@ -1,0 +1,4 @@
+module UracleCore {
+    header "uracle.h"
+    export *
+}

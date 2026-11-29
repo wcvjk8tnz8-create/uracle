@@ -1,0 +1,11 @@
+/target
+**/target
+.env
+.env.*
+*.part
+.uracle/
+*.a
+*.xcframework
+*.zip
+Secrets.*
+.DS_Store
