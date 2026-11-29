@@ -16,10 +16,16 @@ jobs:
       - run: cargo test -p uracle-core
 
   ios:
-    runs-on: macos-14
+    # `macos-14` resolves to `macos-14-arm64-us-default`, which GitHub retired
+    # on 2026-11-02. Pin macOS 15 for a stable Xcode / iOS SDK toolchain.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Verify iOS SDKs
+        run: |
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphonesimulator --show-sdk-path
       - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
       - run: cargo build --release --target aarch64-apple-ios -p uracle-ffi
       - run: cargo build --release --target aarch64-apple-ios-sim -p uracle-ffi
