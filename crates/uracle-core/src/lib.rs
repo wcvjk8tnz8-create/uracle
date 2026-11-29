@@ -9,6 +9,7 @@ pub mod engine;
 pub mod error;
 pub mod format;
 pub mod hls;
+pub mod remux;
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -80,10 +81,18 @@ where
     let info = format::probe(&client, url).await;
 
     if hls::looks_like_hls(url) || info.is_hls {
+        // HLS always lands as a standard, single-file MP4.
         let (path, fmt) = hls::download_hls(&client, url, dest, opts, cancel, on_progress).await?;
         Ok(DownloadOutcome { path, format: fmt })
     } else {
         let path = engine::download_direct(&client, url, dest, opts, cancel, on_progress, &info).await?;
+        // A direct MPEG-TS link is also normalised to MP4.
+        if info.format == Some(MediaFormat::Ts) {
+            let mp4 = path.with_extension("mp4");
+            remux::ts_file_to_mp4(&path, &mp4)?;
+            let _ = std::fs::remove_file(&path);
+            return Ok(DownloadOutcome { path: mp4, format: MediaFormat::Mp4 });
+        }
         Ok(DownloadOutcome {
             path,
             format: info.format.unwrap_or(MediaFormat::Mp4),

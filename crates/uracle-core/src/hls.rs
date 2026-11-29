@@ -202,18 +202,34 @@ where
         o?;
     }
 
-    // TS segments are byte-concatenatable. fMP4 = init.mp4 + moof/mdat in order.
+    // Remux into a real, ordinary MP4 — never hand the user a bare .ts or a
+    // fragmented MP4 that half the players refuse to open.
     cb(Progress { downloaded: done.load(Ordering::Relaxed), total: None, speed_bps: 0, stage: Stage::Merging });
-    let mut out = tokio::fs::File::create(&dest).await?;
-    for i in 0..segments.len() {
-        let p = dir.join(format!("{:06}.seg", i));
-        let mut src = tokio::fs::File::open(&p).await?;
-        tokio::io::copy(&mut src, &mut out).await?;
+    let out = dest.with_extension("mp4");
+    let pieces: Vec<PathBuf> = (0..segments.len())
+        .map(|i| dir.join(format!("{:06}.seg", i)))
+        .collect();
+
+    match container {
+        MediaFormat::Mp4 => {
+            // pieces[0] is init.mp4, the rest are moof/mdat segments.
+            crate::remux::fmp4_files_to_mp4(&pieces, &out)?;
+        }
+        _ => {
+            // MPEG-TS segments are byte-concatenatable before demuxing.
+            let concat = dir.join("concat.ts");
+            let mut merged = tokio::fs::File::create(&concat).await?;
+            for p in &pieces {
+                let mut src = tokio::fs::File::open(p).await?;
+                tokio::io::copy(&mut src, &mut merged).await?;
+            }
+            merged.flush().await?;
+            crate::remux::ts_file_to_mp4(&concat, &out)?;
+        }
     }
-    out.flush().await?;
     let _ = tokio::fs::remove_dir_all(&dir).await;
     ticker.abort();
 
     cb(Progress { downloaded: done.load(Ordering::Relaxed), total: None, speed_bps: 0, stage: Stage::Done });
-    Ok((dest, container))
+    Ok((out, MediaFormat::Mp4))
 }

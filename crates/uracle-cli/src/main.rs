@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use uracle_core::{DownloadOptions, MediaFormat};
+use uracle_core::DownloadOptions;
 
 #[tokio::main]
 async fn main() {
@@ -15,14 +15,12 @@ async fn main() {
     let url = args.remove(0);
     let mut out = PathBuf::from("download.bin");
     let mut opts = DownloadOptions::default();
-    let mut remux = true;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "-o" | "--output" => { if i + 1 < args.len() { out = PathBuf::from(&args[i + 1]); i += 1; } }
             "-t" | "--threads" => { if i + 1 < args.len() { opts.threads = args[i + 1].parse().unwrap_or(12); i += 1; } }
             "--overwrite" => opts.overwrite = true,
-            "--no-remux" => remux = false,
             other => eprintln!("ignored arg: {}", other),
         }
         i += 1;
@@ -46,25 +44,6 @@ async fn main() {
     {
         Ok(o) => {
             eprintln!("\nsaved -> {}  [{}]", o.path.display(), o.format.label());
-            // FluxDown-style managed post-processing: remux MPEG-TS to MP4
-            // when ffmpeg is available, so the file plays everywhere.
-            if remux && o.format == MediaFormat::Ts {
-                let mp4 = o.path.with_extension("mp4");
-                match std::process::Command::new("ffmpeg")
-                    .args(["-y", "-loglevel", "error", "-i"])
-                    .arg(&o.path)
-                    .args(["-c", "copy", "-movflags", "+faststart"])
-                    .arg(&mp4)
-                    .status()
-                {
-                    Ok(s) if s.success() => {
-                        let _ = std::fs::remove_file(&o.path);
-                        eprintln!("remuxed -> {}", mp4.display());
-                    }
-                    Ok(_) => eprintln!("ffmpeg failed; kept {}", o.path.display()),
-                    Err(_) => eprintln!("ffmpeg not found; kept {} (MPEG-TS)", o.path.display()),
-                }
-            }
         }
         Err(e) => { eprintln!("\nerror: {}", e); std::process::exit(1); }
     }
