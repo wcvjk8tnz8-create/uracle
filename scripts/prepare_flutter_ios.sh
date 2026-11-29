@@ -33,7 +33,9 @@ inject = """  # Uracle: keep every C ABI symbol from the static archive so that
     proj.native_targets.each do |target|
       next unless target.name == 'Runner'
       target.build_configurations.each do |config|
-        flags = config.build_settings['OTHER_LDFLAGS'] || '$(inherited)'
+        raw = config.build_settings['OTHER_LDFLAGS'] || '$(inherited)'
+        flags = raw.is_a?(Array) ? raw.join(' ') : raw.to_s
+        flags = flags.gsub(/[\[\],]/, '')
         config.build_settings['OTHER_LDFLAGS'] = "#{flags} -ObjC -all_load"
         config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '17.0'
       end
