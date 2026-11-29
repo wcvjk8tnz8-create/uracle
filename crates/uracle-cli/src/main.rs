@@ -9,11 +9,11 @@ async fn main() {
 
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
     if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
-        eprintln!("usage: uracle <URL> [-o output] [-t threads] [--overwrite] [--no-remux]");
+        eprintln!("usage: uracle <URL> [-o output] [-t threads] [--overwrite]");
         std::process::exit(2);
     }
     let url = args.remove(0);
-    let mut out = PathBuf::from("download.bin");
+    let mut out = PathBuf::from("download.mp4");
     let mut opts = DownloadOptions::default();
     let mut i = 0;
     while i < args.len() {

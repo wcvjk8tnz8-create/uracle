@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:open_file/open_file.dart';
 
 import 'player_screen.dart';
 import 'task.dart';
@@ -43,10 +44,12 @@ class _HomePageState extends State<HomePage> {
   final _link = TextEditingController();
   final _name = TextEditingController();
   double _threads = 12;
-  String _probe = '贴上链接后会自动带出文件名与格式';
+  String _probe = '贴上任意链接，自动带出文件名与真实格式';
   bool _inspecting = false;
   bool _busy = false;
-  String _message = '只处理你有权保存的直链 / 未加密 VOD 串流。输出统一为标准 MP4。';
+  String _message =
+      '全能下载器：直链、图片、文档、音频、压缩包、HLS 影片。'
+      '视频一律重封装为标准 MP4；其他文件按内容自动补上正确扩展名。';
 
   final List<DownloadTask> _tasks = [];
   DownloadTask? _active;
@@ -77,15 +80,15 @@ class _HomePageState extends State<HomePage> {
       final j = decode(raw);
       if (!mounted) return;
       if (j['ok'] == true) {
-        _name.text = j['suggested_name'] as String? ?? 'video.mp4';
+        _name.text = j['suggested_name'] as String? ?? 'uracle-download';
         setState(() {
           _probe = (j['hls'] == true)
               ? 'HLS 串流 · 分片将重封装为标准 MP4'
-              : '识别为 ${j['format'] ?? 'MP4'} · 文件名可修改';
+              : '识别为 ${j['format'] ?? '未知'} · 下载后会按内容校正扩展名';
         });
       } else {
         setState(() => _probe = '无法探测，仍可手填文件名');
-        if (_name.text.isEmpty) _name.text = 'video.mp4';
+        if (_name.text.isEmpty) _name.text = 'uracle-download';
       }
     } finally {
       if (mounted) setState(() => _inspecting = false);
@@ -100,12 +103,11 @@ class _HomePageState extends State<HomePage> {
       setState(() => _message = '请输入网址');
       return;
     }
+    // No forced extension: the Rust core sniffs the downloaded bytes and
+    // picks the real one. Forcing ".mp4" is exactly what used to produce
+    // files that AVFoundation refused to open.
     var name = _name.text.trim();
-    if (name.isEmpty) name = 'video.mp4';
-    if (!name.toLowerCase().endsWith('.mp4')) {
-      name = '${name.replaceAll(RegExp(r'\\.[^.]+$'), '')}.mp4';
-      _name.text = name;
-    }
+    if (name.isEmpty) name = 'uracle-download';
     final dir = await downloadsDir();
     final dest = '${dir.path}/$name';
 
@@ -138,11 +140,12 @@ class _HomePageState extends State<HomePage> {
       _active = null;
       if (j['ok'] == true) {
         final path = j['path'] as String? ?? dest;
+        final saved = SavedFile(File(path));
         task.done = true;
         task.fraction = 1;
         task.speedBps = 0;
-        task.format = j['format'] as String? ?? 'MP4';
-        task.state = '完成 · ${path.split(Platform.pathSeparator).last}';
+        task.format = j['format'] as String? ?? saved.formatLabel;
+        task.state = '完成 · ${saved.name} (${saved.formatLabel})';
         _message = '已保存：$path  [${task.format}]';
       } else {
         task.state = '失败：${j['error'] ?? '未知错误'}';
@@ -170,6 +173,23 @@ class _HomePageState extends State<HomePage> {
     await _refreshFiles();
   }
 
+  Future<void> _open(SavedFile f) async {
+    if (f.playable) {
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => PlayerScreen(file: f)),
+      );
+      return;
+    }
+    final result = await OpenFile.open(f.file.path);
+    if (!mounted) return;
+    if (result.type != ResultType.done) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('无法用系统应用打开：${result.message}')),
+      );
+    }
+  }
+
   // ------------------------------------------------------------ ui
   @override
   Widget build(BuildContext context) {
@@ -177,7 +197,7 @@ class _HomePageState extends State<HomePage> {
       length: 2,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Uracle'),
+          title: const Text('Uracle · 全能下载器'),
           actions: [
             IconButton(
               icon: const Icon(Icons.refresh),
@@ -205,7 +225,7 @@ class _HomePageState extends State<HomePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Rust 引擎 · 并行分段 · 输出标准 MP4',
+                Text('Rust 引擎 · 并行分段 · 内容嗅探 · 视频强制标准 MP4',
                     style: Theme.of(context).textTheme.bodySmall),
                 const SizedBox(height: 12),
                 TextField(
@@ -213,8 +233,8 @@ class _HomePageState extends State<HomePage> {
                   keyboardType: TextInputType.url,
                   autocorrect: false,
                   decoration: const InputDecoration(
-                    labelText: '链接',
-                    hintText: 'https://example.com/video.m3u8',
+                    labelText: '任意 HTTP / HTTPS 链接',
+                    hintText: 'https://example.com/video.m3u8 或 file.zip',
                     border: OutlineInputBorder(),
                   ),
                   onChanged: (v) {
@@ -238,7 +258,7 @@ class _HomePageState extends State<HomePage> {
                   controller: _name,
                   autocorrect: false,
                   decoration: const InputDecoration(
-                    labelText: '文件名（强制 .mp4）',
+                    labelText: '文件名（可留空，按内容自动补扩展名）',
                     border: OutlineInputBorder(),
                   ),
                 ),
@@ -296,8 +316,10 @@ class _HomePageState extends State<HomePage> {
             LinearProgressIndicator(value: t.fraction),
             const SizedBox(height: 6),
             Row(children: [
-              Text(t.state, style: Theme.of(context).textTheme.bodySmall),
-              const Spacer(),
+              Expanded(
+                  child: Text(t.state,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall)),
               Text('${(t.speedBps / 1048576).toStringAsFixed(1)} MB/s',
                   style: Theme.of(context).textTheme.bodySmall),
             ]),
@@ -326,18 +348,18 @@ class _HomePageState extends State<HomePage> {
       itemBuilder: (_, i) {
         final f = _files[i];
         return ListTile(
-          leading: Icon(f.playable ? Icons.play_circle_fill : Icons.help_outline,
-              color: f.playable ? Theme.of(context).colorScheme.primary : Colors.orange),
+          leading: Icon(f.icon,
+              color: f.playable
+                  ? Theme.of(context).colorScheme.primary
+                  : Theme.of(context).colorScheme.secondary),
           title: Text(f.name, overflow: TextOverflow.ellipsis),
-          subtitle: Text('${f.formatLabel} · ${(f.size / 1048576).toStringAsFixed(2)} MB'
-              '${f.playable ? '' : ' · 非 MP4，请用其他播放器'}'),
+          subtitle: Text('${f.kindLabel} · ${f.formatLabel} · ${f.sizeLabel}'
+              '${f.playable ? '' : ' · 点按用系统打开'}'),
           trailing: IconButton(
             icon: const Icon(Icons.delete_outline),
             onPressed: () => _delete(f),
           ),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => PlayerScreen(file: f)),
-          ),
+          onTap: () => _open(f),
         );
       },
     );

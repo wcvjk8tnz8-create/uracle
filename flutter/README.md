@@ -1,42 +1,54 @@
-# Flutter app (all platforms)
+# Flutter app — 全能下载器
 
-One Dart codebase for **iOS / iPadOS / Android / Linux / macOS / Windows**.
-There is no Kotlin or Swift UI code — `dart:ffi` talks straight to the Rust
-`uracle-ffi` C ABI.
+一套 Dart 代码覆盖 **iOS / iPadOS / Android / Linux / macOS / Windows**。
+没有 Kotlin 或 Swift UI 代码：`dart:ffi` 直接调 Rust 的 C ABI。
 
 ```
-lib/main.dart        task sheet + progress + file library
-lib/player_screen.dart   video_player (native MP4 playback)
-lib/uracle_ffi.dart      dart:ffi bindings + progress polling
-lib/task.dart            models + Isolate runner + documents dir
+lib/main.dart          任务面板 + 进度 + 文件库（按类型分类）
+lib/player_screen.dart video_player 播放 MP4/MOV/M4V
+lib/uracle_ffi.dart     dart:ffi 绑定 + 进度轮询
+lib/task.dart           模型 + Isolate + 文件类型/格式标签
 ```
 
-## Why polling instead of a callback
+非视频文件通过 `open_file` 交给系统应用打开。
 
-`dart:ffi` callbacks must run on the thread that entered Dart. Rust emits
-progress from Tokio worker threads, which would crash the isolate. Rust keeps
-a mutex-protected `UracleProgressC` snapshot (`uracle_progress`) and the Dart
-UI polls it every 200 ms. The blocking `uracle_download` runs in `Isolate.run`.
+## 内容决定格式
 
-## Native library resolution
+界面**不再强制 `.mp4`**。Rust 核心在下载结束后嗅探字节：视频容器一律
+重封装成标准 MP4，其他文件按魔数补上真实扩展名（PNG/PDF/ZIP/MP3…）。
+这是修复 iOS `OSStatus -12848` 的关键。
 
-| Platform | Loading |
+## 为什么用轮询而不是回调
+
+`dart:ffi` 回调必须在进入 Dart 的线程上执行，而 Rust 从 Tokio worker
+线程上报进度会崩 isolate。Rust 维护一份 mutex 保护的
+`UracleProgressC` 快照（`uracle_progress`），Dart 每 200 ms 轮询；
+阻塞的 `uracle_download` 跑在 `Isolate.run`。
+
+## 原生库加载
+
+| 平台 | 方式 |
 |---|---|
-| iOS / iPadOS | `DynamicLibrary.open('UracleCore.framework/UracleCore')` — Rust static archive is force-loaded into a real dynamic framework |
-| Android | `DynamicLibrary.open('liburacle_ffi.so')` from `jniLibs` |
-| Linux / macOS / Windows | dynamic library next to the bundle |
+| iOS / iPadOS | `DynamicLibrary.open('UracleCore.framework/UracleCore')`，Rust 静态库被 `-force_load` 成动态 framework |
+| Android | `DynamicLibrary.open('liburacle_ffi.so')`（jniLibs） |
+| 桌面 | bundle 旁的动态库 |
 
-## Build
+## Bundle id
+
+`--org dev.uracle --project-name uracle` 会生成 `dev.uracle.uracle`，
+构建脚本把它显式改成 **`dev.uracle.app`**，CI 会断言。
+
+## 构建
 
 ```bash
 # iOS (macOS + Xcode)
-bash scripts/prepare_flutter_ios.sh   # needs ios/native/UracleCore.xcframework
+bash scripts/prepare_flutter_ios.sh   # 需 ios/native/UracleCore.xcframework
 cd flutter && flutter pub get && flutter build ipa --no-codesign
 
 # Android (NDK + JDK 17)
+bash scripts/prepare_flutter_android.sh
 URACLE_JNI_DIR=$PWD/flutter/android/app/src/main/jniLibs \
   bash scripts/build_android_libs.sh
-bash scripts/prepare_flutter_android.sh
 cd flutter && flutter pub get && flutter build apk --debug
 
 # Desktop
@@ -44,13 +56,4 @@ bash scripts/prepare_flutter_linux.sh
 cd flutter && flutter build linux --debug
 ```
 
-`flutter create` generates the platform shells at build time, so this folder
-only carries portable sources — no hand-maintained `.pbxproj` / Gradle files.
-
-## MP4 guarantee
-
-HLS (TS or fMP4 segments) and direct MPEG-TS links are remuxed in pure Rust
-into a standard `ftyp + mdat + moov` MP4 before the file is returned. No
-ffmpeg binary, no re-encoding. See `crates/uracle-core/src/remux.rs`.
-
-Encrypted / DRM playlists, live streams and HEVC TS are refused explicitly.
+`flutter create` 在构建时才生成平台外壳，所以这里只放可移植源码。

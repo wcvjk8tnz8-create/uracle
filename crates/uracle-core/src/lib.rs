@@ -5,6 +5,7 @@
 //! Every successful download returns the *real* container format so the UI
 //! can show it and pick the right player.
 
+pub mod container;
 pub mod engine;
 pub mod error;
 pub mod format;
@@ -81,22 +82,21 @@ where
     let info = format::probe(&client, url).await;
 
     if hls::looks_like_hls(url) || info.is_hls {
-        // HLS always lands as a standard, single-file MP4.
-        let (path, fmt) = hls::download_hls(&client, url, dest, opts, cancel, on_progress).await?;
-        Ok(DownloadOutcome { path, format: fmt })
+        // HLS segments are remuxed by the HLS module, but we still run the
+        // content sniff + validator as a safety net.
+        let (path, _) = hls::download_hls(&client, url, dest, opts, cancel, on_progress).await?;
+        let (final_path, final_fmt, remuxed) =
+            container::normalise_download(&path, dest, info.content_type.as_deref())?;
+        if remuxed { container::validate_mp4_file(&final_path)?; }
+        Ok(DownloadOutcome { path: final_path, format: final_fmt })
     } else {
         let path = engine::download_direct(&client, url, dest, opts, cancel, on_progress, &info).await?;
-        // A direct MPEG-TS link is also normalised to MP4.
-        if info.format == Some(MediaFormat::Ts) {
-            let mp4 = path.with_extension("mp4");
-            remux::ts_file_to_mp4(&path, &mp4)?;
-            let _ = std::fs::remove_file(&path);
-            return Ok(DownloadOutcome { path: mp4, format: MediaFormat::Mp4 });
-        }
-        Ok(DownloadOutcome {
-            path,
-            format: info.format.unwrap_or(MediaFormat::Mp4),
-        })
+        // Always decide the container from the bytes, never from the URL,
+        // the requested suffix or a HEAD probe that may be wrong.
+        let (final_path, final_fmt, remuxed) =
+            container::normalise_download(&path, dest, info.content_type.as_deref())?;
+        if remuxed { container::validate_mp4_file(&final_path)?; }
+        Ok(DownloadOutcome { path: final_path, format: final_fmt })
     }
 }
 
@@ -108,7 +108,7 @@ pub async fn inspect(url: &str) -> Result<(String, bool, MediaFormat)> {
     let fmt = if hls {
         MediaFormat::Mp4
     } else {
-        info.format.unwrap_or(MediaFormat::Mp4)
+        info.format.unwrap_or(MediaFormat::Bin)
     };
     Ok((format::suggested_filename(url, &info), hls, fmt))
 }

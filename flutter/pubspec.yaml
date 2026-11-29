@@ -1,7 +1,7 @@
 name: uracle
-description: Fast cross-platform downloader with one Rust core and a Flutter UI.
+description: Uracle — all-purpose downloader with one Rust core and a Flutter UI.
 publish_to: "none"
-version: 0.1.0+1
+version: 0.1.0+2
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -12,6 +12,7 @@ dependencies:
   ffi: ^2.1.3
   path_provider: ^2.1.5
   video_player: ^2.9.2
+  open_file: ^3.5.10
 
 dev_dependencies:
   flutter_lints: ^4.0.0

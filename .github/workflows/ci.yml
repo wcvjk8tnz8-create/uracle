@@ -48,6 +48,24 @@ jobs:
               )
               print(f"::error::RUST[{g // 8}]: {body}")
           PYCODE
+      - name: Validate generated MP4 with ffprobe
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          cargo run -p uracle-core --example make_sample -- /tmp/uracle-sample.mp4
+          ffprobe -v error \
+            -show_entries format=format_name,duration:stream=codec_name,codec_type,width,height \
+            -of json /tmp/uracle-sample.mp4 | tee /tmp/probe.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/probe.json'))
+          assert 'mov,mp4' in d['format']['format_name'], d
+          vids = [s for s in d['streams'] if s.get('codec_type') == 'video']
+          assert vids and vids[0].get('codec_name') == 'h264', d
+          assert int(vids[0].get('width', 0)) > 0, d
+          print('ffprobe container OK:', d['format'])
+          PY
       - run: cargo build --release -p uracle-cli
       - name: Stage desktop CLI
         shell: bash
@@ -202,13 +220,18 @@ jobs:
           cp -R "$APP" ipa_stage/Payload/
           (cd ipa_stage && zip -qry ../dist/Uracle-unsigned.ipa Payload)
           ls -lh dist/Uracle-unsigned.ipa
-      - name: Verify Rust core linked into Runner
+      - name: Verify IPA (bundle id + Rust framework)
         run: |
           set -o pipefail
           python3 - <<'PY' 2>&1 | tee -a flutter-ios.log
-          import glob, zipfile
+          import glob, zipfile, plistlib
           ipa = glob.glob('dist/*.ipa')[0]
           z = zipfile.ZipFile(ipa)
+          info = plistlib.loads(z.read('Payload/Runner.app/Info.plist'))
+          bid = info.get('CFBundleIdentifier')
+          print('BUNDLE ID DIAG:', bid)
+          if bid != 'dev.uracle.app':
+              raise SystemExit('BUNDLE ID FAIL: expected dev.uracle.app, got ' + str(bid))
           fw = 'Payload/Runner.app/Frameworks/UracleCore.framework/UracleCore'
           if fw not in z.namelist():
               raise SystemExit('RUST LINK FAIL: UracleCore.framework not embedded in IPA')
@@ -218,7 +241,7 @@ jobs:
           print('RUST LINK DIAG: framework', len(b), 'bytes; symbols present', hits)
           if len(hits) < 3:
               raise SystemExit('RUST LINK FAIL: C ABI symbols missing from framework')
-          print('OK: Rust core embedded as a dynamic framework')
+          print('OK: bundle id dev.uracle.app + Rust core embedded')
           PY
       - name: Annotate Flutter logs
         if: always()

@@ -45,4 +45,26 @@ inject = """  # Uracle ships as a dynamic framework; keep global symbols visible
 t = t.replace(pi, pi + inject, 1)
 p.write_text(t)
 PY
+
+# ---------------------------------------------------------------------------
+# Bundle / application id. `flutter create --org dev.uracle --project-name
+# uracle` produces `dev.uracle.uracle`; the product is `dev.uracle.app`.
+APP_ID="dev.uracle.app"
+python3 - "$APP_ID" <<'PYID'
+import sys
+from pathlib import Path
+app_id = sys.argv[1]
+pbx = Path("ios/Runner.xcodeproj/project.pbxproj")
+if pbx.exists():
+    t = pbx.read_text()
+    n = t.count("dev.uracle.uracle")
+    if n == 0:
+        raise SystemExit("dev.uracle.uracle not found in pbxproj")
+    t = t.replace("dev.uracle.uracle", app_id)
+    pbx.write_text(t)
+    print("iOS bundle id set to", app_id, "(", n, "occurrences )")
+else:
+    raise SystemExit("Runner.xcodeproj/project.pbxproj missing")
+PYID
+
 echo "Flutter iOS shell ready"

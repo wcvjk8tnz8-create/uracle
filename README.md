@@ -1,7 +1,7 @@
 # Uracle
 
-A fast, cross-platform downloader: **one Rust core, one Flutter UI**.
-Every video download lands as a **standard MP4**.
+**全能下载器**：一个 Rust 核心 + 一套 Flutter UI。任意 HTTP/HTTPS 直链、
+图片、文档、音频、压缩包、HLS 影片都能下；视频一律落成**标准 MP4**。
 
 ```
   Flutter (iOS/iPadOS/Android/desktop)   uracle-cli (desktop)
@@ -10,95 +10,99 @@ Every video download lands as a **standard MP4**.
                        ▼
         uracle-ffi  (C ABI + JNI + progress snapshot)
                        ▼
-        uracle-core (tokio + reqwest + pure-Rust MP4 remux)
+        uracle-core (tokio + reqwest + 内容嗅探 + 纯 Rust MP4 重封装)
 ```
 
-## MP4, always
+## 为什么之前 `.mp4` 还是播不了
 
-Earlier versions just concatenated HLS segments: MPEG-TS segments produced a
-`.ts` (unplayable by AVFoundation) and fMP4 produced a fragmented MP4 that
-many players rejected. Now `uracle-core/src/remux.rs` lifts H.264 + AAC out of
-those containers and writes a real single-file MP4 with `ftyp/mdat/moov` and
-a complete `stbl` (`stts/stss/stsc/stsz/stco`):
+截图里的 `OSStatus -12848 / This media may be damaged` 不是「没加后缀」，
+而是**后缀骗人**：旧版把 HLS 分片直接拼起来（TS 或 fragmented MP4），
+或者服务器说 `video/mp4` 却真的发来 MPEG-TS，而引擎只在 HEAD 探测恰好
+返回 `video/mp2t` 时才重封装。于是 AVFoundation 拿到一个叫 `.mp4` 的
+TS/fMP4 字节流，打开阶段就拒绝。
 
-| Input | Output |
+现在 **`container.rs` 在每次下载完成后嗅探真实字节**，不看 URL、不看
+请求的文件名、也不信 Content-Type：
+
+| 实际内容 | 处理 | 落盘 |
+|---|---|---|
+| MPEG-TS / M2TS 同步字节 | 纯 Rust 重封装 | `.mp4` |
+| fragmented MP4（`init` + `moof/mdat`） | 重写 sample table、丢弃 `mvex` | `.mp4` |
+| 普通 MP4 / MOV / WebM / MKV | 原样 | 真实扩展名 |
+| PNG / JPEG / PDF / ZIP / MP3 / FLAC / 文本 … | 原样 | 按魔数补扩展名 |
+
+重封装产物还会经过 `validate_mp4()` 严格校验（每个 box 长度、`stco`
+偏移是否落在 mdat 内、`stsz`/`stts` 与 `mdhd.duration` 是否一致、AVCC
+长度前缀、第一个 sync sample），CI 里再用 **ffprobe** 真实解析一次。
+
+### 重封装修掉的容器 bug
+
+* PES 按 `PES_packet_length` 截断，TS 尾部 `0xff` 填充不再被当成
+  AAC 帧或 H.264 垃圾数据
+* SPS/PPS 只放 `avcC`，AUD 从样本里剔除
+* 没有 IDR 时首帧强制标 sync 并补 in-band 参数集
+* 分辨率从 SPS 解析，不再硬编码 1920×1080
+* fMP4 的 `trun.data_offset` 按 **有符号 i32** 相对 `moof` 解析
+
+不转码、不依赖 ffmpeg 二进制、不新增 crate 依赖。DRM / 加密流 / 直播 /
+HEVC TS 会明确报错，而不是丢一个坏文件。
+
+## 全能下载器能做什么
+
+* 任意直链，最多 32 条并行 Range 分段，断点续传
+* HLS VOD（TS 或 fMP4 分片）并行抓取
+* 文件库按 视频 / 音频 / 图片 / 文档 / 压缩包 分类
+* 视频用内置播放器；其他类型交给系统应用打开
+* 探测链接自动带出文件名和格式；下载后按内容校正扩展名
+
+不做：BT / 磁力、DRM、直播、需要登录或绕过鉴权的站点。
+
+## Bundle / application id
+
+`flutter create --org dev.uracle --project-name uracle` 会把两者拼成
+`dev.uracle.uracle`。产品在 `scripts/prepare_flutter_*` 里显式改成
+**`dev.uracle.app`**（iOS `PRODUCT_BUNDLE_IDENTIFIER`、Android
+`applicationId`），CI 会从 IPA 的 `Info.plist` 断言这个值。
+
+## 产物
+
+每次 push 到 `main` 由 CI 产出：
+
+| Artifact | 内容 |
 |---|---|
-| HLS with MPEG-TS segments | `.mp4` (H.264 + AAC remuxed) |
-| HLS with `#EXT-X-MAP` fMP4 segments | `.mp4` (moof samples rewritten, `mvex` dropped) |
-| Direct `video/mp2t` link | `.mp4` |
-| Direct MP4 / MOV / WebM link | unchanged, with a real extension |
-
-No ffmpeg, no re-encoding, no new crate dependencies. Encrypted/DRM, live
-playlists and HEVC TS return explicit errors instead of a broken file.
-
-Verified by CI unit tests: the muxer emits `ftyp/moov/mdat/avc1/stco`, and a
-synthetic MPEG-TS is demuxed into a playable MP4.
-
-## Why it is fast
-
-- Up to 32 parallel HTTP `Range` segments; parallel HLS segment fetch.
-- Resumable `.partN` files; `rustls-tls` with bundled roots.
-- Fat LTO, single codegen unit, stripped symbols.
-- No DRM / auth bypass / site scraping → small and store-friendly.
-
-## The Flutter app
-
-`flutter/` is a single Dart codebase for iOS/iPadOS, Android and desktop:
-new-task sheet with link probing, 1–32 connections, task queue with
-live progress, file library with format labels, and a `video_player` preview.
-
-`dart:ffi` binds directly to the Rust C ABI — **no Kotlin or Swift UI code**.
-Rust keeps a mutex-protected progress snapshot that Dart polls (ffi callbacks
-cannot be invoked from Tokio worker threads). The blocking download runs in
-`Isolate.run`.
-
-## Artifacts
-
-CI builds on every push to `main`:
-
-| Artifact | What |
-|---|---|
-| `uracle-ios-unsigned-ipa` | Flutter iOS/iPadOS IPA (unsigned) |
+| `uracle-ios-unsigned-ipa` | Flutter iOS/iPadOS IPA（未签名） |
 | `uracle-android-apk` | Flutter Android debug APK |
-| `uracle-cli-*` | Rust CLI for Ubuntu / macOS / Windows |
+| `uracle-cli-*` | Rust CLI（Ubuntu / macOS / Windows） |
 
-Artifacts sit at the bottom of each Actions run. The `binaries` branch carries
-permanent direct links:
+`binaries` 分支永久直连：
 [IPA](https://raw.githubusercontent.com/wcvjk8tnz8-create/uracle/binaries/dist/Uracle-unsigned.ipa) ·
 [APK](https://raw.githubusercontent.com/wcvjk8tnz8-create/uracle/binaries/dist/uracle-android-debug.apk)
 
-The iOS IPA is unsigned: re-sign with AltStore / Sideloadly / a Developer
-account before installing on a real device. The APK is debug-signed.
+IPA 未签名，需 AltStore / Sideloadly / 开发者账号重签后才能装真机。
 
-## Build locally
+## 本地构建
 
 ```bash
+cargo test -p uracle-core
+cargo run -p uracle-core --example make_sample -- /tmp/sample.mp4
+ffprobe /tmp/sample.mp4
+
 cargo build --release -p uracle-cli
 ./target/release/uracle "https://example.com/v.m3u8" -o v.mp4 -t 16
 
-# see flutter/README.md for iOS / Android / desktop builds
+# 见 flutter/README.md
 ```
 
-## Layout
+## 目录
 
-| Path | What |
+| 路径 | 内容 |
 |---|---|
-| `crates/uracle-core` | engine, HLS, format probe, **MP4 remux** |
-| `crates/uracle-ffi` | C ABI + JNI + `uracle_progress` snapshot |
-| `crates/uracle-cli` | desktop CLI |
-| `flutter/` | one Dart app for all platforms |
-| `scripts/` | XCFramework / .so / Flutter shell builders |
+| `crates/uracle-core` | 引擎、HLS、格式探测、**内容嗅探**、**MP4 重封装** |
+| `crates/uracle-ffi` | C ABI + JNI + `uracle_progress` |
+| `crates/uracle-cli` | 桌面 CLI |
+| `flutter/` | 一套 Dart 代码覆盖所有平台 |
+| `scripts/` | XCFramework / .so / Flutter 外壳构建 |
 | `include/` | `uracle.h` |
-
-`ios/`, `android/` and the desktop CLI are retained as legacy/native
-reference; the shipped mobile apps are Flutter.
-
-## Publishing
-
-```bash
-export GITHUB_TOKEN="<freshly rotated token>"
-bash scripts/publish.sh
-```
 
 ## License
 

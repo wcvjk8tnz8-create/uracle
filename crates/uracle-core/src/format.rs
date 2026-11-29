@@ -20,6 +20,19 @@ pub enum MediaFormat {
     M4a,
     Aac,
     ThreeGp,
+    Png,
+    Jpg,
+    Gif,
+    Webp,
+    Pdf,
+    Zip,
+    Gz,
+    SevenZ,
+    Rar,
+    Wav,
+    Flac,
+    Ogg,
+    Text,
     Bin,
 }
 
@@ -36,6 +49,19 @@ impl MediaFormat {
             MediaFormat::M4a => "m4a",
             MediaFormat::Aac => "aac",
             MediaFormat::ThreeGp => "3gp",
+            MediaFormat::Png => "png",
+            MediaFormat::Jpg => "jpg",
+            MediaFormat::Gif => "gif",
+            MediaFormat::Webp => "webp",
+            MediaFormat::Pdf => "pdf",
+            MediaFormat::Zip => "zip",
+            MediaFormat::Gz => "gz",
+            MediaFormat::SevenZ => "7z",
+            MediaFormat::Rar => "rar",
+            MediaFormat::Wav => "wav",
+            MediaFormat::Flac => "flac",
+            MediaFormat::Ogg => "ogg",
+            MediaFormat::Text => "txt",
             MediaFormat::Bin => "bin",
         }
     }
@@ -52,7 +78,20 @@ impl MediaFormat {
             MediaFormat::M4a => "M4A",
             MediaFormat::Aac => "AAC",
             MediaFormat::ThreeGp => "3GP",
-            MediaFormat::Bin => "Binary",
+            MediaFormat::Png => "PNG 图片",
+            MediaFormat::Jpg => "JPEG 图片",
+            MediaFormat::Gif => "GIF 动图",
+            MediaFormat::Webp => "WebP 图片",
+            MediaFormat::Pdf => "PDF 文档",
+            MediaFormat::Zip => "ZIP 压缩包",
+            MediaFormat::Gz => "GZIP",
+            MediaFormat::SevenZ => "7-Zip",
+            MediaFormat::Rar => "RAR",
+            MediaFormat::Wav => "WAV 音频",
+            MediaFormat::Flac => "FLAC 无损音频",
+            MediaFormat::Ogg => "Ogg",
+            MediaFormat::Text => "文本",
+            MediaFormat::Bin => "二进制文件",
         }
     }
 
@@ -68,6 +107,19 @@ impl MediaFormat {
             MediaFormat::M4a => "audio/mp4",
             MediaFormat::Aac => "audio/aac",
             MediaFormat::ThreeGp => "video/3gpp",
+            MediaFormat::Png => "image/png",
+            MediaFormat::Jpg => "image/jpeg",
+            MediaFormat::Gif => "image/gif",
+            MediaFormat::Webp => "image/webp",
+            MediaFormat::Pdf => "application/pdf",
+            MediaFormat::Zip => "application/zip",
+            MediaFormat::Gz => "application/gzip",
+            MediaFormat::SevenZ => "application/x-7z-compressed",
+            MediaFormat::Rar => "application/vnd.rar",
+            MediaFormat::Wav => "audio/wav",
+            MediaFormat::Flac => "audio/flac",
+            MediaFormat::Ogg => "audio/ogg",
+            MediaFormat::Text => "text/plain",
             MediaFormat::Bin => "application/octet-stream",
         }
     }
@@ -82,6 +134,8 @@ impl MediaFormat {
                 | MediaFormat::Mp3
                 | MediaFormat::M4a
                 | MediaFormat::Aac
+                | MediaFormat::Wav
+                | MediaFormat::Flac
         )
     }
 
@@ -98,6 +152,19 @@ impl MediaFormat {
             "audio/mp4" | "audio/x-m4a" => MediaFormat::M4a,
             "audio/aac" => MediaFormat::Aac,
             "video/3gpp" => MediaFormat::ThreeGp,
+            "image/png" => MediaFormat::Png,
+            "image/jpeg" | "image/jpg" => MediaFormat::Jpg,
+            "image/gif" => MediaFormat::Gif,
+            "image/webp" => MediaFormat::Webp,
+            "application/pdf" => MediaFormat::Pdf,
+            "application/zip" | "application/x-zip-compressed" => MediaFormat::Zip,
+            "application/gzip" => MediaFormat::Gz,
+            "application/x-7z-compressed" => MediaFormat::SevenZ,
+            "application/vnd.rar" => MediaFormat::Rar,
+            "audio/wav" | "audio/x-wav" => MediaFormat::Wav,
+            "audio/flac" => MediaFormat::Flac,
+            "audio/ogg" | "application/ogg" => MediaFormat::Ogg,
+            "text/plain" | "text/html" | "application/json" => MediaFormat::Text,
             "application/octet-stream" | "binary/octet-stream" => MediaFormat::Bin,
             _ => return None,
         })
@@ -116,6 +183,20 @@ impl MediaFormat {
             "m4a" => MediaFormat::M4a,
             "aac" => MediaFormat::Aac,
             "3gp" => MediaFormat::ThreeGp,
+            "png" => MediaFormat::Png,
+            "jpg" | "jpeg" => MediaFormat::Jpg,
+            "gif" => MediaFormat::Gif,
+            "webp" => MediaFormat::Webp,
+            "pdf" => MediaFormat::Pdf,
+            "zip" | "docx" | "xlsx" | "jar" => MediaFormat::Zip,
+            "gz" | "tgz" => MediaFormat::Gz,
+            "7z" => MediaFormat::SevenZ,
+            "rar" => MediaFormat::Rar,
+            "wav" => MediaFormat::Wav,
+            "flac" => MediaFormat::Flac,
+            "ogg" => MediaFormat::Ogg,
+            "txt" | "md" | "json" | "html" | "csv" => MediaFormat::Text,
+            "apk" => MediaFormat::Zip,
             _ => return None,
         })
     }
@@ -232,7 +313,7 @@ pub fn suggested_filename(url: &str, p: &Probe) -> String {
         .unwrap_or_else(|| "uracle-download".into());
     let clean = sanitise(&raw);
     if clean.is_empty() {
-        return format!("uracle-download.{}", MediaFormat::Mp4.extension());
+        return format!("uracle-download.{}", MediaFormat::Bin.extension());
     }
     let path = Path::new(&clean);
     let ext = path
@@ -248,28 +329,22 @@ pub fn suggested_filename(url: &str, p: &Probe) -> String {
             let target = if p.is_hls {
                 MediaFormat::Mp4
             } else {
-                p.format.unwrap_or(MediaFormat::Mp4)
+                p.format.unwrap_or(MediaFormat::Bin)
             };
             format!("{}.{}", stem, target.extension())
         }
     }
 }
 
-/// Force a real extension onto a direct-download destination.
+/// Ensure a destination has *some* extension. The real extension is decided
+/// after the download by `container::normalise_download()` sniffing the bytes,
+/// so we deliberately do NOT trust the HEAD probe here — a server claiming
+/// `Content-Type: video/mp4` while serving MPEG-TS is exactly the bug that
+/// produced unplayable ".mp4" files.
 pub fn normalise_direct_dest(dest: &Path, p: &Probe) -> PathBuf {
-    let ext = dest
-        .extension()
-        .map(|e| e.to_string_lossy().to_ascii_lowercase());
-    match (ext, p.format) {
-        (None, Some(f)) => dest.with_extension(f.extension()),
-        (None, None) => dest.with_extension(MediaFormat::Mp4.extension()),
-        (Some(e), Some(f)) => {
-            if MediaFormat::from_extension(&e).is_some() {
-                dest.to_path_buf()
-            } else {
-                dest.with_extension(f.extension())
-            }
-        }
-        (Some(_), None) => dest.to_path_buf(),
+    if dest.extension().is_some() {
+        return dest.to_path_buf();
     }
+    let f = p.format.unwrap_or(MediaFormat::Bin);
+    dest.with_extension(f.extension())
 }

@@ -1,10 +1,7 @@
 //! VOD HLS downloader.
 //!
-//! Detects the *actual* segment container and names the output accordingly:
-//!   - MPEG-TS segments  -> `.ts`  (MPEG-TS, playable by ExoPlayer / VLC)
-//!   - fMP4/CMAF segments -> `.mp4` (init.mp4 + moof/mdat, playable by
-//!     AVPlayer straight away — no transcoding needed)
-//! Encrypted / DRM and live playlists are explicitly rejected.
+//! Both MPEG-TS and fMP4/CMAF segments are remuxed into a single, validated
+//! standard MP4. Encrypted / DRM and live playlists are explicitly rejected.
 
 use crate::error::{Error, Result};
 use crate::format::MediaFormat;
@@ -227,6 +224,7 @@ where
             crate::remux::ts_file_to_mp4(&concat, &out)?;
         }
     }
+    crate::container::validate_mp4_file(&out)?;
     let _ = tokio::fs::remove_dir_all(&dir).await;
     ticker.abort();
 
