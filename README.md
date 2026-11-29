@@ -5,19 +5,18 @@ A fast, cross-platform downloader: one Rust core, thin native shells.
 ```
                  ┌──────────────────────┐
   SwiftUI (iOS)  │  uracle-core (Rust)  │  CLI (desktop)
-  C ABI / XCFW   │  tokio + reqwest     │
-                 └──────────────────────┘
+  Kotlin (And.)  │  tokio + reqwest     │
+  C ABI / JNI    └──────────────────────┘
 ```
 
 ## Why it is fast
 
-- **Parallel ranged requests** — up to 32 HTTP `Range` segments per file,
-  each with its own connection from a pooled `reqwest` client.
+- **Parallel ranged requests** — up to 32 HTTP `Range` segments per file.
 - **Parallel HLS segments** — VOD `.m3u8` chunks fetched concurrently, then
   concatenated in order (master playlist → highest bandwidth variant).
 - **Resumable** — completed `.partN` files are reused on retry.
-- **Zero OpenSSL** — `rustls-tls`, so the same static library cross-compiles
-  to iOS/Android without a native TLS toolchain.
+- **Zero OpenSSL** — `rustls-tls` + bundled roots, so the same code cross-compiles
+  to iOS and Android without a native TLS toolchain.
 - `release` profile: fat LTO, single codegen unit, stripped symbols.
 
 No site extractors, no DRM, no auth bypass → small, auditable, store-friendly.
@@ -25,42 +24,45 @@ See [NOTICE.md](NOTICE.md).
 
 ## Platform matrix
 
-| Platform | Shell | Status |
+| Platform | Shell | CI artifact |
 |---|---|---|
-| macOS / Windows / Linux | `uracle` CLI | Ready |
-| iOS / iPadOS 17+ | SwiftUI + XCFramework | Ready (universal `1,2`) |
-| Android | JNI + Kotlin | C ABI ready, wrapper TODO |
+| macOS / Windows / Linux | `uracle` CLI | `uracle-cli-*` |
+| iOS / iPadOS 17+ | SwiftUI + XCFramework | `uracle-ios-unsigned-ipa` |
+| iOS static libs | — | `uracle-ios-xcframework` |
+| Android 8+ | Kotlin + JNI | `uracle-android-apk` |
 
-## Quick start (desktop)
+**Artifacts are at the bottom of each Actions run page.**
+
+## Quick start
 
 ```bash
-rustup target add x86_64-unknown-linux-gnu   # or your host triple
+# desktop
 cargo build --release -p uracle-cli
 ./target/release/uracle "https://example.com/v.mp4" -o v.mp4 -t 16
-```
 
-## iOS / iPadOS
-
-See [ios/README.md](ios/README.md). In short:
-
-```bash
+# iOS / iPadOS  (macOS + Xcode)
 bash ios/scripts/build_xcframework.sh
-cd ios && xcodegen generate --spec project.yml && open Uracle.xcodeproj
+bash ios/scripts/build_ipa.sh          # -> ios/Uracle-unsigned.ipa
+
+# Android  (NDK + JDK 17)
+bash scripts/build_android_libs.sh
+cd android && ./gradlew assembleDebug
 ```
 
-`ios/project.yml` sets `TARGETED_DEVICE_FAMILY = "1,2"`, so the same build runs
-on iPhone and iPad with `NavigationSplitView` adapting to the wide layout.
+The IPA is **unsigned**: re-sign with AltStore / Sideloadly / a Developer account
+before installing on a real iPhone or iPad. Details in [ios/README.md](ios/README.md).
+The APK is debug-signed and installs directly via `adb install`.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `crates/uracle-core` | engine, HLS, errors, progress |
-| `crates/uracle-ffi` | C ABI → staticlib / XCFramework |
+| `crates/uracle-ffi` | C ABI + JNI → staticlib / XCFramework / `.so` |
 | `crates/uracle-cli` | desktop CLI |
 | `include/` | `uracle.h` + module map for Swift |
-| `ios/` | XcodeGen spec + SwiftUI sources + icon set |
-| `assets/` | App icon (placeholder, see NOTICE.md) |
+| `ios/` | XcodeGen spec, SwiftUI sources, icon set, IPA scripts |
+| `android/` | Gradle (Kotlin DSL) + Kotlin Activity |
 
 ## Library API
 
@@ -75,21 +77,18 @@ download("https://example.com/v.mp4", std::path::Path::new("v.mp4"),
 ## Known limits
 
 - fMP4/CMAF HLS playlists concatenate into a TS-ish file; remux with
-  `ffmpeg -i out.ts -c copy out.mp4` (or add a remux step).
+  `ffmpeg -i out.ts -c copy out.mp4`.
 - Encrypted playlists (`#EXT-X-KEY`) and live playlists return explicit errors.
-- Cancellation is cooperative per chunk: `uracle_request_cancel()` flips the
-  active download's flag, which the engine polls on every received chunk.
-- The sandbox used to scaffold this repo had **no Rust toolchain and no crates.io
-  access**, so `cargo check` was not executed here. Run it once on a networked
-  machine; CI (`.github/workflows/ci.yml`) does this on three desktop hosts plus
-  the two iOS targets.
+- Cancellation is cooperative per chunk.
+- iOS: unsigned IPA needs re-signing; Android: debug-signed APK.
+- The local scaffolding sandbox had no Rust toolchain, so compilation is verified
+  by CI on five desktop/mobile targets instead.
 
 ## Publishing
 
 ```bash
 export GITHUB_TOKEN="<freshly rotated token>"
 bash scripts/publish.sh
-# REPO=wcvjk8tnz8-create/uracle by default
 ```
 
 Credentials are read from the environment only; none are written into the tree.

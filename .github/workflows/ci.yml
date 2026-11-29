@@ -32,8 +32,7 @@ jobs:
           if-no-files-found: error
 
   ios:
-    # `macos-14` resolves to `macos-14-arm64-us-default`, which GitHub retired
-    # on 2026-11-02. Pin macOS 15 for a stable Xcode / iOS SDK toolchain.
+    # `macos-14` resolves to `macos-14-arm64-us-default`, retired 2026-11-02.
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -64,4 +63,48 @@ jobs:
         with:
           name: uracle-ios-xcframework
           path: dist/
+          if-no-files-found: error
+
+      - name: Install XcodeGen
+        run: command -v xcodegen || brew install xcodegen
+      - name: Build unsigned IPA
+        run: bash ios/scripts/build_ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uracle-ios-unsigned-ipa
+          path: ios/Uracle-unsigned.ipa
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-35" "build-tools;35.0.0" "platform-tools" \
+            "ndk;27.0.12077973" > /dev/null
+      - name: Rust Android targets
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked --quiet
+      - name: Cross-compile native libs
+        run: bash scripts/build_android_libs.sh
+      - name: Assemble debug APK
+        run: cd android && gradle assembleDebug --no-daemon --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uracle-android-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

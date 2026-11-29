@@ -9,3 +9,18 @@
 *.zip
 Secrets.*
 .DS_Store
+
+# generated app builds
+ios/build/
+ios/ipa/
+ios/Uracle.xcodeproj/
+ios/Uracle-unsigned.ipa
+ios/Uracle-signed.ipa
+ios/ExportOptions.plist
+*.ipa
+*.apk
+*.aab
+android/.gradle/
+android/local.properties
+android/app/build/
+android/app/src/main/jniLibs/
