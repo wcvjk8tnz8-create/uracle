@@ -81,7 +81,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - uses: android-actions/setup-android@v3
       - name: Android SDK + NDK
         run: |
           SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -107,6 +106,26 @@ jobs:
         run: |
           set -o pipefail
           cd flutter && flutter build apk --debug 2>&1 | tee ../flutter-android.log
+      - name: Annotate Flutter logs
+        if: always()
+        run: |
+          PYBIN=$(command -v python3 || command -v python || true)
+          [ -z "$PYBIN" ] && exit 0
+          "$PYBIN" - <<'PYCODE' || true
+          from pathlib import Path
+          lines = []
+          for f in ("android-native.log", "flutter-android.log"):
+              p = Path(f)
+              if p.exists():
+                  lines += p.read_text(errors="replace").splitlines()
+          keys = ("error", "Error", "failed", "FAILURE", "Because ", "conflict",
+                  "Could not", "Target ", "undefined", "Exception")
+          picked = [l for l in lines if any(k in l for k in keys)] + lines[-30:]
+          seen = list(dict.fromkeys(picked))[:80]
+          for g in range(0, len(seen), 8):
+              body = "%0A".join(x.replace("%", "%25") for x in seen[g:g + 8])
+              print(f"::error::FLUTTER[{g // 8}]: {body}")
+          PYCODE
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -153,6 +172,23 @@ jobs:
         run: |
           set -o pipefail
           cd flutter && flutter build ipa --no-codesign 2>&1 | tee ../flutter-ios.log
+      - name: Annotate Flutter logs
+        if: always()
+        run: |
+          PYBIN=$(command -v python3 || command -v python || true)
+          [ -z "$PYBIN" ] && exit 0
+          "$PYBIN" - <<'PYCODE' || true
+          from pathlib import Path
+          p = Path("flutter-ios.log")
+          lines = p.read_text(errors="replace").splitlines() if p.exists() else []
+          keys = ("error", "Error", "failed", "FAILURE", "Because ", "conflict",
+                  "Could not", "Target ", "undefined", "Exception")
+          picked = [l for l in lines if any(k in l for k in keys)] + lines[-30:]
+          seen = list(dict.fromkeys(picked))[:80]
+          for g in range(0, len(seen), 8):
+              body = "%0A".join(x.replace("%", "%25") for x in seen[g:g + 8])
+              print(f"::error::FLUTTER[{g // 8}]: {body}")
+          PYCODE
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -180,8 +216,45 @@ jobs:
           sudo apt-get install -y -qq clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
       - name: Prepare + build Linux desktop
         run: |
-          bash scripts/prepare_flutter_linux.sh
-          cd flutter && flutter pub get && flutter build linux --debug
+          set -o pipefail
+          bash scripts/prepare_flutter_linux.sh 2>&1 | tee linux-prepare.log
+          cd flutter
+          flutter pub get 2>&1 | tee ../linux-pub.log
+          flutter build linux --debug 2>&1 | tee ../linux-build.log
+      - name: Annotate Flutter logs
+        if: always()
+        run: |
+          PYBIN=$(command -v python3 || command -v python || true)
+          [ -z "$PYBIN" ] && exit 0
+          "$PYBIN" - <<'PYCODE' || true
+          from pathlib import Path
+          lines = []
+          for f in ("linux-prepare.log", "linux-pub.log", "linux-build.log",
+                    "android-native.log", "flutter-android.log", "flutter-ios.log"):
+              p = Path(f)
+              if p.exists():
+                  lines += p.read_text(errors="replace").splitlines()
+          keys = ("error", "Error", "failed", "FAILURE", "Because ", "conflict",
+                  "Could not", "Target ", "undefined", "Exception", "warning: ")
+          picked = [l for l in lines if any(k in l for k in keys)]
+          picked += lines[-30:]
+          seen = list(dict.fromkeys(picked))[:80]
+          for g in range(0, len(seen), 8):
+              body = "%0A".join(
+                  x.replace("%", "%25").replace("\r", "%0D") for x in seen[g:g + 8]
+              )
+              print(f"::error::FLUTTER[{g // 8}]: {body}")
+          PYCODE
+      - name: Upload Linux logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uracle-flutter-linux-log
+          path: |
+            linux-prepare.log
+            linux-pub.log
+            linux-build.log
+          if-no-files-found: ignore
 
   publish:
     needs: [flutter_ios, flutter_android]
