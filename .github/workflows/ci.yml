@@ -168,10 +168,20 @@ jobs:
         run: |
           bash scripts/prepare_flutter_ios.sh
           cd flutter && flutter pub get
-      - name: Build unsigned IPA
+      - name: Archive iOS app
         run: |
           set -o pipefail
           cd flutter && flutter build ipa --no-codesign 2>&1 | tee ../flutter-ios.log
+      - name: Pack unsigned IPA
+        run: |
+          # `flutter build ipa --no-codesign` only produces a .xcarchive on
+          # recent Flutter; zip the .app ourselves into a standard unsigned IPA.
+          APP="flutter/build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app"
+          test -d "$APP" || { echo "::error::Runner.app missing"; exit 1; }
+          rm -rf ipa_stage && mkdir -p ipa_stage/Payload dist
+          cp -R "$APP" ipa_stage/Payload/
+          (cd ipa_stage && zip -qry ../dist/Uracle-unsigned.ipa Payload)
+          ls -lh dist/Uracle-unsigned.ipa
       - name: Annotate Flutter logs
         if: always()
         run: |
@@ -199,7 +209,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: uracle-ios-unsigned-ipa
-          path: flutter/build/ios/ipa/*.ipa
+          path: dist/Uracle-unsigned.ipa
           if-no-files-found: error
 
   flutter_linux:
