@@ -26,9 +26,10 @@ final class Progress {
   const Progress(this.downloaded, this.total, this.speedBps, this.stage);
 
   double get fraction => total > 0 ? (downloaded / total).clamp(0.0, 1.0) : 0.0;
-  String get stageText => const ['探测', '下载中', '合并中', '完成'][
-        stage.clamp(0, 3),
-      ];
+  String get stageText {
+    final labels = const ['探测', '下载中', '合并中', '完成'];
+    return labels[stage.clamp(0, 3)];
+  }
 }
 
 final class ProbeInfo {
