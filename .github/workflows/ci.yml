@@ -285,8 +285,17 @@ jobs:
       - name: Normalise names
         run: |
           ls -lh dist
-          for f in dist/*.ipa; do [ -f "$f" ] && mv "$f" dist/Uracle-unsigned.ipa; done
-          [ -f dist/app-debug.apk ] && mv dist/app-debug.apk dist/uracle-android-debug.apk || true
+          for f in dist/*.ipa; do
+            [ -f "$f" ] || continue
+            if [ "$f" != "dist/Uracle-unsigned.ipa" ]; then
+              mv "$f" dist/Uracle-unsigned.ipa
+            fi
+          done
+          if [ -f dist/app-debug.apk ]; then
+            mv dist/app-debug.apk dist/uracle-android-debug.apk
+          fi
+          test -f dist/Uracle-unsigned.ipa
+          test -f dist/uracle-android-debug.apk
       - name: Publish binaries branch
         run: |
           git config user.name "github-actions[bot]"
