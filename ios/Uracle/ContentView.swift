@@ -37,92 +37,9 @@ struct ContentView: View {
 
     var body: some View {
         NavigationSplitView {
-            List {
-                Section {
-                    Button {
-                        showNewTask = true
-                    } label: {
-                        Label("新建下載任務", systemImage: "plus.circle.fill")
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-
-                Section("目前任務") {
-                    if tasks.isEmpty {
-                        Text("尚無任務").foregroundStyle(.secondary).font(.footnote)
-                    }
-                    ForEach(tasks) { t in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(t.name).lineLimit(1).font(.subheadline)
-                                Spacer()
-                                Text(t.format).font(.caption2)
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(.thinMaterial, in: Capsule())
-                            }
-                            ProgressView(value: t.fraction)
-                            HStack {
-                                Text(t.state)
-                                Spacer()
-                                Text(String(format: "%.1f MB/s", Double(t.speed) / 1_048_576))
-                                    .monospacedDigit()
-                            }
-                            .font(.caption).foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-                        .swipeActions {
-                            if t.id == activeID {
-                                Button("取消", role: .destructive) { UracleBridge.shared.cancel() }
-                            }
-                        }
-                    }
-                }
-
-                Section("狀態") {
-                    Text(message).font(.footnote).foregroundStyle(.secondary)
-                    Button("清除任務紀錄", systemImage: "trash") { tasks.removeAll() }
-                        .font(.footnote)
-                }
-            }
-            .navigationTitle("Uracle")
+            sidebar
         } detail: {
-            List {
-                Button("重新整理檔案庫", systemImage: "arrow.clockwise") { refresh() }
-                    .font(.footnote)
-                ForEach(files) { f in
-                    HStack(spacing: 12) {
-                        Image(systemName: f.applePlayable ? "play.rectangle.fill" : "doc.questionmark")
-                            .font(.title2)
-                            .foregroundStyle(f.applePlayable ? .accent : .orange)
-                            .frame(width: 34)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(f.name).lineLimit(1).font(.subheadline)
-                            HStack(spacing: 8) {
-                                Text(f.format).font(.caption2).bold()
-                                Text(String(format: "%.2f MB", Double(f.size) / 1_048_576))
-                                    .font(.caption2).foregroundStyle(.secondary)
-                                if !f.applePlayable {
-                                    Text("iOS 原生不支援 TS·用其他 App 開啟")
-                                        .font(.caption2).foregroundStyle(.orange)
-                                }
-                            }
-                        }
-                        Spacer()
-                        Button { open(f) } label: {
-                            Image(systemName: f.applePlayable ? "play.circle" : "square.and.arrow.up")
-                                .font(.title3)
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                    .padding(.vertical, 4)
-                    .swipeActions(edge: .trailing) {
-                        Button("刪除", role: .destructive) { fileToDelete = f }
-                        Button("分享") { shareFile = f }
-                    }
-                }
-            }
-            .overlay { if files.isEmpty { ContentUnavailableView("還沒有檔案", systemImage: "tray") } }
-            .navigationTitle("檔案庫")
+            fileLibrary
         }
         .onAppear(perform: refresh)
         .sheet(isPresented: $showNewTask) { newTaskSheet }
@@ -138,6 +55,108 @@ struct ContentView: View {
             Text(fileToDelete?.name ?? "")
         }
     }
+
+    // MARK: - Sidebar
+
+    private var sidebar: some View {
+        List {
+            Section {
+                Button { showNewTask = true } label: {
+                    Label("新建下載任務", systemImage: "plus.circle.fill")
+                }
+                .buttonStyle(.borderedProminent)
+            }
+
+            Section("目前任務") {
+                if tasks.isEmpty {
+                    Text("尚無任務").foregroundStyle(.secondary).font(.footnote)
+                }
+                ForEach(tasks) { t in taskRow(t) }
+            }
+
+            Section("狀態") {
+                Text(message).font(.footnote).foregroundStyle(.secondary)
+                Button("清除任務紀錄", systemImage: "trash") { tasks.removeAll() }
+                    .font(.footnote)
+            }
+        }
+        .navigationTitle("Uracle")
+    }
+
+    private func taskRow(_ t: DownloadTask) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(t.name).lineLimit(1).font(.subheadline)
+                Spacer()
+                Text(t.format).font(.caption2)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(.thinMaterial, in: Capsule())
+            }
+            ProgressView(value: t.fraction)
+            HStack {
+                Text(t.state)
+                Spacer()
+                Text(String(format: "%.1f MB/s", Double(t.speed) / 1_048_576))
+                    .monospacedDigit()
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
+        .swipeActions {
+            if t.id == activeID {
+                Button("取消", role: .destructive) { UracleBridge.shared.cancel() }
+            }
+        }
+    }
+
+    // MARK: - File library
+
+    private var fileLibrary: some View {
+        List {
+            Button("重新整理檔案庫", systemImage: "arrow.clockwise") { refresh() }
+                .font(.footnote)
+            ForEach(files) { f in fileRow(f) }
+        }
+        .overlay {
+            if files.isEmpty { ContentUnavailableView("還沒有檔案", systemImage: "tray") }
+        }
+        .navigationTitle("檔案庫")
+    }
+
+    private func fileRow(_ f: SavedFile) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: f.applePlayable ? "play.rectangle.fill" : "doc.questionmark")
+                .font(.title2)
+                .foregroundStyle(f.applePlayable ? .accent : .orange)
+                .frame(width: 34)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(f.name).lineLimit(1).font(.subheadline)
+                HStack(spacing: 8) {
+                    Text(f.format).font(.caption2).bold()
+                    Text(String(format: "%.2f MB", Double(f.size) / 1_048_576))
+                        .font(.caption2).foregroundStyle(.secondary)
+                    if !f.applePlayable {
+                        Text("iOS 原生不支援 TS·用其他 App 開啟")
+                            .font(.caption2).foregroundStyle(.orange)
+                    }
+                }
+            }
+            Spacer()
+            Button { open(f) } label: {
+                Image(systemName: f.applePlayable ? "play.circle" : "square.and.arrow.up")
+                    .font(.title3)
+            }
+            .buttonStyle(.borderless)
+        }
+        .padding(.vertical, 4)
+        .swipeActions(edge: .trailing) {
+            Button("刪除", role: .destructive) { fileToDelete = f }
+            Button("分享") { shareFile = f }
+        }
+    }
+
+    // MARK: - New task sheet
 
     private var newTaskSheet: some View {
         NavigationStack {
@@ -177,6 +196,8 @@ struct ContentView: View {
         .presentationDetents([.medium, .large])
     }
 
+    // MARK: - Actions
+
     private func probe(_ v: String) async {
         guard let u = URL(string: v), u.scheme?.hasPrefix("http") == true else { return }
         inspecting = true
@@ -197,14 +218,16 @@ struct ContentView: View {
         busy = true
         defer { busy = false }
         let name = filename.isEmpty ? "video.mp4" : filename
-        var task = DownloadTask(url: link, name: name, format: "…", state: "準備中", fraction: 0, speed: 0)
+        var task = DownloadTask(url: link, name: name, format: "…",
+                                state: "準備中", fraction: 0, speed: 0)
         let id = task.id
         activeID = id
         tasks.append(task)
 
         do {
-            let r = try await UracleBridge.shared.download(url: link, filename: name,
-                                                           threads: UInt32(threads)) { f, s, st in
+            let r = try await UracleBridge.shared.download(
+                url: link, filename: name, threads: UInt32(threads)
+            ) { f, s, st in
                 update(id: id) { t in
                     t.fraction = f
                     t.speed = s
