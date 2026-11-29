@@ -3,9 +3,10 @@ package dev.uracle
 import android.app.Activity
 import android.net.Uri
 import android.os.Bundle
+import android.view.SurfaceView
+import android.widget.FrameLayout
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.StyledPlayerView
 import java.io.File
 
 /** Built-in preview. Media3 handles MP4, MOV, WebM and MPEG-TS. */
@@ -18,11 +19,16 @@ class PlayerActivity : Activity() {
         val path = intent.getStringExtra(EXTRA_PATH) ?: run { finish(); return }
         val file = File(path)
 
-        val view = StyledPlayerView(this)
-        setContentView(view)
+        val surface = SurfaceView(this)
+        setContentView(FrameLayout(this).apply {
+            addView(surface, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            ))
+        })
 
         player = ExoPlayer.Builder(this).build().also { p ->
-            view.player = p
+            p.setVideoSurfaceView(surface)
             p.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
             p.prepare()
             p.playWhenReady = true
