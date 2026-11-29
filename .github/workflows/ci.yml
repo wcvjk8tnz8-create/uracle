@@ -1,6 +1,9 @@
 name: ci
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 
 jobs:
   core:
@@ -159,3 +162,32 @@ jobs:
           name: uracle-android-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+  publish:
+    needs: [ios, android]
+    if: ${{ success() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: uracle-ios-unsigned-ipa
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: uracle-android-apk
+          path: dist
+      - name: Normalise names
+        run: |
+          ls -lh dist
+          [ -f dist/app-debug.apk ] && mv dist/app-debug.apk dist/uracle-android-debug.apk || true
+      - name: Publish binaries branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B binaries
+          git add -f dist/
+          git commit -m "ci: publish unsigned IPA and debug APK" || echo "nothing to commit"
+          git push --force origin binaries
