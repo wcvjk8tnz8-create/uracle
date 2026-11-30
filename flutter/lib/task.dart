@@ -55,6 +55,8 @@ class SavedFile {
       case 'webp':
         return FileKind.image;
       case 'pdf':
+      case 'html':
+      case 'htm':
       case 'txt':
       case 'md':
       case 'json':
@@ -103,7 +105,8 @@ class SavedFile {
       'mp3': 'MP3', 'm4a': 'M4A', 'aac': 'AAC', 'wav': 'WAV',
       'flac': 'FLAC', 'ogg': 'Ogg',
       'png': 'PNG', 'jpg': 'JPEG', 'jpeg': 'JPEG', 'gif': 'GIF', 'webp': 'WebP',
-      'pdf': 'PDF', 'txt': '文本', 'md': 'Markdown', 'json': 'JSON',
+      'pdf': 'PDF', 'html': 'HTML 网页', 'htm': 'HTML 网页',
+      'txt': '文本', 'md': 'Markdown', 'json': 'JSON',
       'zip': 'ZIP', 'gz': 'GZIP', '7z': '7-Zip', 'rar': 'RAR', 'apk': 'APK',
       'bin': '二进制',
     };

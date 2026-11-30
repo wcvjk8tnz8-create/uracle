@@ -30,6 +30,7 @@ TS/fMP4 字节流，打开阶段就拒绝。
 | fragmented MP4（`init` + `moof/mdat`） | 重写 sample table、丢弃 `mvex` | `.mp4` |
 | 普通 MP4 / MOV / WebM / MKV | 原样 | 真实扩展名 |
 | PNG / JPEG / PDF / ZIP / MP3 / FLAC / 文本 … | 原样 | 按魔数补扩展名 |
+| HTML 网页 | 原样保存为 `.html` | 附带「这是网页不是影片」警告，不再骗成 `.txt` |
 
 重封装产物还会经过 `validate_mp4()` 严格校验（每个 box 长度、`stco`
 偏移是否落在 mdat 内、`stsz`/`stts` 与 `mdhd.duration` 是否一致、AVCC
@@ -54,6 +55,17 @@ HEVC TS 会明确报错，而不是丢一个坏文件。
 * 文件库按 视频 / 音频 / 图片 / 文档 / 压缩包 分类
 * 视频用内置播放器；其他类型交给系统应用打开
 * 探测链接自动带出文件名和格式；下载后按内容校正扩展名
+
+### YouTube 页面链接
+
+贴 `youtu.be/ID` 或 `youtube.com/watch?v=ID` 时，页面本身是 HTML，不是影片。
+新版会解析公开的 `ytInitialPlayerResponse`，优先取**含音轨的 progressive
+MP4 直链**（一般 360p/720p），没有则退回 HLS 并提示可能无独立音轨。
+
+明确不支持：需要 `signatureCipher` 解密的地址（不含 JS 引擎）、
+DRM / 加密流、直播、登录 / 年龄 / 地区限制（不做鉴权绕过）、
+分离音视频轨的 DASH 合并。这些都会**明确报错**，不会丢一个坏档案。
+失败时请贴 `googlevideo.com` 的真实媒体直链，或用 yt-dlp 导出后粘贴。
 
 不做：BT / 磁力、DRM、直播、需要登录或绕过鉴权的站点。
 

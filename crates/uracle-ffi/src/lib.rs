@@ -40,6 +40,7 @@ fn outcome_json(outcome: &uracle_core::DownloadOutcome) -> String {
         "ext": outcome.format.extension(),
         "mime": outcome.mime(),
         "apple_playable": outcome.format.apple_playable(),
+        "warning": outcome.warning.clone(),
     })
     .to_string()
 }
@@ -197,12 +198,13 @@ pub unsafe extern "C" fn uracle_inspect(url: *const c_char) -> *mut c_char {
     };
     let out = rt.block_on(async {
         match uracle_core::inspect(&url).await {
-            Ok((name, hls, fmt)) => json!({
+            Ok(i) => json!({
                 "ok": true,
-                "suggested_name": name,
-                "hls": hls,
-                "format": fmt.label(),
-                "ext": fmt.extension(),
+                "suggested_name": i.suggested_name,
+                "hls": i.is_hls,
+                "format": i.format.label(),
+                "ext": i.format.extension(),
+                "note": i.note,
             })
             .to_string(),
             Err(e) => json!({"ok":false,"error":e.to_string()}).to_string(),

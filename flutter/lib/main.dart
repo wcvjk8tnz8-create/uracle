@@ -44,12 +44,13 @@ class _HomePageState extends State<HomePage> {
   final _link = TextEditingController();
   final _name = TextEditingController();
   double _threads = 12;
-  String _probe = '贴上任意链接，自动带出文件名与真实格式';
+  String _probe = '贴上任意链接（含 YouTube 页面），自动带出文件名与真实格式';
   bool _inspecting = false;
   bool _busy = false;
   String _message =
-      '全能下载器：直链、图片、文档、音频、压缩包、HLS 影片。'
-      '视频一律重封装为标准 MP4；其他文件按内容自动补上正确扩展名。';
+      '全能下载器：直链、图片、文档、音频、压缩包、HLS、YouTube 页面。'
+      '视频一律重封装为标准 MP4；其他文件按内容自动补上正确扩展名。'
+      '若贴的是网页，会明确提示而不是存成 .txt。';
 
   final List<DownloadTask> _tasks = [];
   DownloadTask? _active;
@@ -81,10 +82,12 @@ class _HomePageState extends State<HomePage> {
       if (!mounted) return;
       if (j['ok'] == true) {
         _name.text = j['suggested_name'] as String? ?? 'uracle-download';
+        final note = j['note'] as String?;
         setState(() {
-          _probe = (j['hls'] == true)
-              ? 'HLS 串流 · 分片将重封装为标准 MP4'
-              : '识别为 ${j['format'] ?? '未知'} · 下载后会按内容校正扩展名';
+          _probe = note ??
+              ((j['hls'] == true)
+                  ? 'HLS 串流 · 分片将重封装为标准 MP4'
+                  : '识别为 ${j['format'] ?? '未知'} · 下载后会按内容校正扩展名');
         });
       } else {
         setState(() => _probe = '无法探测，仍可手填文件名');
@@ -146,7 +149,10 @@ class _HomePageState extends State<HomePage> {
         task.speedBps = 0;
         task.format = j['format'] as String? ?? saved.formatLabel;
         task.state = '完成 · ${saved.name} (${saved.formatLabel})';
-        _message = '已保存：$path  [${task.format}]';
+        final warn = j['warning'] as String?;
+        _message = warn != null
+            ? '已保存：$path  [${task.format}]\n⚠️ $warn'
+            : '已保存：$path  [${task.format}]';
       } else {
         task.state = '失败：${j['error'] ?? '未知错误'}';
         _message = '失败：${j['error'] ?? '未知错误'}';
@@ -234,7 +240,7 @@ class _HomePageState extends State<HomePage> {
                   autocorrect: false,
                   decoration: const InputDecoration(
                     labelText: '任意 HTTP / HTTPS 链接',
-                    hintText: 'https://example.com/video.m3u8 或 file.zip',
+                    hintText: 'https://youtu.be/… 或 https://example.com/file.zip',
                     border: OutlineInputBorder(),
                   ),
                   onChanged: (v) {

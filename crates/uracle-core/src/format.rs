@@ -33,6 +33,7 @@ pub enum MediaFormat {
     Flac,
     Ogg,
     Text,
+    Html,
     Bin,
 }
 
@@ -62,6 +63,7 @@ impl MediaFormat {
             MediaFormat::Flac => "flac",
             MediaFormat::Ogg => "ogg",
             MediaFormat::Text => "txt",
+            MediaFormat::Html => "html",
             MediaFormat::Bin => "bin",
         }
     }
@@ -91,6 +93,7 @@ impl MediaFormat {
             MediaFormat::Flac => "FLAC 无损音频",
             MediaFormat::Ogg => "Ogg",
             MediaFormat::Text => "文本",
+            MediaFormat::Html => "HTML 网页",
             MediaFormat::Bin => "二进制文件",
         }
     }
@@ -120,6 +123,7 @@ impl MediaFormat {
             MediaFormat::Flac => "audio/flac",
             MediaFormat::Ogg => "audio/ogg",
             MediaFormat::Text => "text/plain",
+            MediaFormat::Html => "text/html",
             MediaFormat::Bin => "application/octet-stream",
         }
     }
@@ -164,7 +168,8 @@ impl MediaFormat {
             "audio/wav" | "audio/x-wav" => MediaFormat::Wav,
             "audio/flac" => MediaFormat::Flac,
             "audio/ogg" | "application/ogg" => MediaFormat::Ogg,
-            "text/plain" | "text/html" | "application/json" => MediaFormat::Text,
+            "text/plain" | "application/json" => MediaFormat::Text,
+            "text/html" | "application/xhtml+xml" => MediaFormat::Html,
             "application/octet-stream" | "binary/octet-stream" => MediaFormat::Bin,
             _ => return None,
         })
@@ -195,7 +200,8 @@ impl MediaFormat {
             "wav" => MediaFormat::Wav,
             "flac" => MediaFormat::Flac,
             "ogg" => MediaFormat::Ogg,
-            "txt" | "md" | "json" | "html" | "csv" => MediaFormat::Text,
+            "txt" | "md" | "json" | "csv" => MediaFormat::Text,
+            "html" | "htm" => MediaFormat::Html,
             "apk" => MediaFormat::Zip,
             _ => return None,
         })
@@ -347,4 +353,27 @@ pub fn normalise_direct_dest(dest: &Path, p: &Probe) -> PathBuf {
     }
     let f = p.format.unwrap_or(MediaFormat::Bin);
     dest.with_extension(f.extension())
+}
+
+
+/// Build a safe filename from a human title (YouTube video titles contain
+/// slashes, quotes, emoji, CJK characters...). Keeps CJK, replaces path
+/// separators and control characters, caps the length.
+pub fn safe_filename(title: &str, ext: &str) -> String {
+    let clean: String = title
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+                || c.is_control()
+            {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let clean = clean.trim().trim_end_matches('.').trim();
+    let stem: String = clean.chars().take(80).collect();
+    let stem = if stem.is_empty() { "uracle-download".to_string() } else { stem };
+    format!("{}.{}", stem, ext)
 }

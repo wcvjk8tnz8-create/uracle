@@ -39,6 +39,7 @@ pub enum Sniffed {
     Flac,
     Ogg,
     Text,
+    Html,
     Apk,
     Unknown,
 }
@@ -73,6 +74,7 @@ impl Sniffed {
             Sniffed::Flac => "flac",
             Sniffed::Ogg => "ogg",
             Sniffed::Text => "txt",
+            Sniffed::Html => "html",
             Sniffed::Apk => "apk",
             Sniffed::Unknown => return None,
         })
@@ -101,6 +103,7 @@ impl Sniffed {
             Sniffed::Flac => MediaFormat::Flac,
             Sniffed::Ogg => MediaFormat::Ogg,
             Sniffed::Text => MediaFormat::Text,
+            Sniffed::Html => MediaFormat::Html,
             Sniffed::Unknown => MediaFormat::Bin,
         }
     }
@@ -198,6 +201,27 @@ pub fn sniff(head: &[u8]) -> Sniffed {
         return Sniffed::Mp3;
     }
 
+    // HTML / XHTML web page. Check BEFORE the generic "printable text" rule:
+    // a 1.5 MB watch page is all printable ASCII, so it used to be saved as
+    // `XFW3S_Rf0NQ.txt` and shown as a successful "document" download.
+    let lead = head
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .map(|i| &head[i..])
+        .unwrap_or(&[]);
+    let low: Vec<u8> = lead[..lead.len().min(256)]
+        .iter()
+        .map(|b| b.to_ascii_lowercase())
+        .collect();
+    if low.starts_with(b"<!doctype html")
+        || low.starts_with(b"<html")
+        || low.starts_with(b"<?xml")
+        || low.windows(7).take(64).any(|w| w == b"<script".as_slice())
+        || low.windows(5).take(64).any(|w| w == b"<head".as_slice())
+    {
+        return Sniffed::Html;
+    }
+
     let probe = &head[..head.len().min(512)];
     if !probe.is_empty()
         && probe.iter().all(|b| *b == b'\t' || *b == b'\n' || *b == b'\r' || (0x20..0x7f).contains(b))
@@ -232,7 +256,7 @@ pub fn normalise_download(
     path: &Path,
     requested: &Path,
     mime_hint: Option<&str>,
-) -> Result<(PathBuf, MediaFormat, bool)> {
+) -> Result<(PathBuf, MediaFormat, bool, Option<String>)> {
     let kind = sniff_file(path)?;
 
     if kind.needs_remux() {
@@ -246,7 +270,7 @@ pub fn normalise_download(
             _ => unreachable!(),
         }
         if out != path { let _ = std::fs::remove_file(path); }
-        return Ok((out, MediaFormat::Mp4, true));
+        return Ok((out, MediaFormat::Mp4, true, None));
     }
 
     let fmt = kind.format();
@@ -268,7 +292,17 @@ pub fn normalise_download(
         }
     };
     replace_file(path, &target)?;
-    Ok((target, fmt, false))
+    let warning = if kind == Sniffed::Html {
+        Some(
+            "下载到的是 HTML 网页，不是媒体文件。若目标是 YouTube 视频，"
+            "请贴 youtu.be / youtube.com/watch 页面链接（新版会自动解析），"
+            "或粘贴 googlevideo.com 的真实媒体直链。"
+                .to_string(),
+        )
+    } else {
+        None
+    };
+    Ok((target, fmt, false, warning))
 }
 
 /// Validate an already-remuxed MP4 (used by HLS before returning).
@@ -291,6 +325,20 @@ mod tests {
     fn sniffs_generated_mp4_as_plain_mp4() {
         let bytes = crate::remux::ts_bytes_to_mp4(&crate::remux::synthetic_sample_ts()).unwrap();
         assert_eq!(sniff(&bytes), Sniffed::Mp4);
+    }
+
+    #[test]
+    fn sniffs_html_pages_as_html_not_text() {
+        assert_eq!(
+            sniff(b"<!DOCTYPE html><html><head><script>var x=1;</script></head></html>"),
+            Sniffed::Html
+        );
+        assert_eq!(
+            sniff(b"\n  <html lang=\"en\"><body>hi</body></html>"),
+            Sniffed::Html
+        );
+        // A plain text file stays text.
+        assert_eq!(sniff(b"hello world\n"), Sniffed::Text);
     }
 
     #[test]
