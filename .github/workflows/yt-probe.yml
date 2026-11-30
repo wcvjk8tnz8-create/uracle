@@ -1,0 +1,25 @@
+name: yt-probe
+
+# Diagnostic only: check whether a GitHub runner can reach YouTube's public
+# player endpoints, and what kind of media URLs they return. No video bytes
+# are downloaded. Used to calibrate the native resolver; safe to delete.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/yt-probe.yml'
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe public YouTube player endpoints
+        run: python3 scripts/yt_probe.py | tee yt-probe.txt
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: yt-probe
+          path: yt-probe.txt
+          if-no-files-found: warn
