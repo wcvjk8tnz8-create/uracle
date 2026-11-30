@@ -16,7 +16,7 @@ LINES = []
 def emit(s):
     s = str(s)
     LINES.append(s)
-    print(s)
+    emit(s)
 KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
 
 CLIENTS = [
@@ -129,7 +129,7 @@ for name, ver, cname, extra in CLIENTS:
         d = json.loads(text)
     except Exception:
         d = {}
-    print("client=%-20s http=%s %s" % (name, code, json.dumps(describe(d), ensure_ascii=False)))
+    emit("client=%-20s http=%s %s" % (name, code, json.dumps(describe(d), ensure_ascii=False)))
 
 # 3) alternate API hosts that sometimes bypass edge restrictions
 for host in ["https://www.youtube.com", "https://youtubei.googleapis.com",
@@ -145,5 +145,5 @@ for host in ["https://www.youtube.com", "https://youtubei.googleapis.com",
         d = json.loads(text)
     except Exception:
         d = {}
-    print("host=%-42s http=%s %s" % (host, code, json.dumps(describe(d), ensure_ascii=False)))
+    emit("host=%-42s http=%s %s" % (host, code, json.dumps(describe(d), ensure_ascii=False)))
 emit("=== end probe ===")

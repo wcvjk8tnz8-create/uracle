@@ -9,6 +9,9 @@ on:
     paths:
       - '.github/workflows/yt-probe.yml'
 
+permissions:
+  contents: write
+
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -23,3 +26,8 @@ jobs:
           name: yt-probe
           path: yt-probe.txt
           if-no-files-found: warn
+      - name: Publish diagnostics to binaries branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/yt_publish_probe.py
