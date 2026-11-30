@@ -194,9 +194,11 @@ pub async fn resolve(opts: &DownloadOptions, url: &str) -> Result<Resolved> {
 
     let pr = extract_player_response(&html).ok_or_else(|| {
         Error::Unsupported(
-            "YouTube 未返回播放信息（可能被限流、需要同意 Cookie 或需要登录）。"
-            "请改贴 googlevideo.com 的真实媒体直链，或用支持签名解密的工具导出直链。"
-                .into(),
+            concat!(
+                "YouTube 未返回播放信息（可能被限流、需要同意 Cookie 或需要登录）。",
+                "请改贴 googlevideo.com 的真实媒体直链，或用支持签名解密的工具导出直链。"
+            )
+            .into(),
         )
     })?;
 
@@ -275,15 +277,19 @@ pub async fn resolve(opts: &DownloadOptions, url: &str) -> Result<Resolved> {
 
     if saw_cipher {
         return Err(Error::Unsupported(
-            "该视频的媒体地址需要签名解密（signatureCipher），本工具不含 JS 引擎，"
-            "暂不处理。请导出真实直链后粘贴，或使用 yt-dlp 等工具。"
-                .into(),
+            concat!(
+                "该视频的媒体地址需要签名解密（signatureCipher），本工具不含 JS 引擎，",
+                "暂不处理。请导出真实直链后粘贴，或使用 yt-dlp 等工具。"
+            )
+            .into(),
         ));
     }
     Err(Error::Unsupported(
-        "YouTube 页面里没有可直接下载的媒体地址（仅分离音视频轨 / DASH）。"
-        "本工具不合并分离音轨，请导出直链后重试。"
-            .into(),
+        concat!(
+            "YouTube 页面里没有可直接下载的媒体地址（仅分离音视频轨 / DASH）。",
+            "本工具不合并分离音轨，请导出直链后重试。"
+        )
+        .into(),
     ))
 }
 

@@ -294,10 +294,12 @@ pub fn normalise_download(
     replace_file(path, &target)?;
     let warning = if kind == Sniffed::Html {
         Some(
-            "下载到的是 HTML 网页，不是媒体文件。若目标是 YouTube 视频，"
-            "请贴 youtu.be / youtube.com/watch 页面链接（新版会自动解析），"
-            "或粘贴 googlevideo.com 的真实媒体直链。"
-                .to_string(),
+            concat!(
+                "下载到的是 HTML 网页，不是媒体文件。若目标是 YouTube 视频，",
+                "请贴 youtu.be / youtube.com/watch 页面链接（新版会自动解析），",
+                "或粘贴 googlevideo.com 的真实媒体直链。"
+            )
+            .to_string(),
         )
     } else {
         None
