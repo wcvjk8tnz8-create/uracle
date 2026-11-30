@@ -10,6 +10,13 @@ import urllib.request
 import urllib.error
 
 VIDEO_ID = "XFW3S_Rf0NQ"   # public, freely available test video
+LINES = []
+
+
+def emit(s):
+    s = str(s)
+    LINES.append(s)
+    print(s)
 KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
 
 CLIENTS = [
@@ -91,11 +98,11 @@ def describe(d):
     return out
 
 
-print("=== YouTube reachability probe (metadata only) ===")
+emit("=== YouTube reachability probe (metadata only) ===")
 
 # 1) watch page
 code, body = get("https://www.youtube.com/watch?v=%s&hl=en&gl=US" % VIDEO_ID)
-print("watch_page: http=%s bytes=%s has_player_response=%s has_streaming_data=%s"
+emit("watch_page: http=%s bytes=%s has_player_response=%s has_streaming_data=%s"
       % (code, len(body), "ytInitialPlayerResponse" in body, "streamingData" in body))
 
 # 2) player API per client
@@ -139,4 +146,4 @@ for host in ["https://www.youtube.com", "https://youtubei.googleapis.com",
     except Exception:
         d = {}
     print("host=%-42s http=%s %s" % (host, code, json.dumps(describe(d), ensure_ascii=False)))
-print("=== end probe ===")
+emit("=== end probe ===")
