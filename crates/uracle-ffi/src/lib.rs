@@ -50,6 +50,7 @@ fn run_download<F>(
     dest: &Path,
     threads: usize,
     overwrite: bool,
+    headers: Vec<(String, String)>,
     on_progress: F,
 ) -> String
 where
@@ -61,6 +62,7 @@ where
     let opts = DownloadOptions {
         threads: threads.clamp(1, 32),
         overwrite,
+        headers,
         ..DownloadOptions::default()
     };
 
@@ -97,6 +99,48 @@ where
     });
     clear_active();
     outcome
+}
+
+/// Parse an options JSON blob into extra request headers.
+/// Accepted shapes:
+///   {"headers":{"Cookie":"...","X-Uracle-Po-Token":"..."}}
+///   {"cookie":"...","po_token":"..."}
+///   [["Cookie","..."]]
+fn parse_options_json(raw: Option<&str>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let Some(s) = raw else { return out };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(s) else { return out };
+    if let Some(obj) = v.get("headers").and_then(|x| x.as_object()) {
+        for (k, val) in obj {
+            if let Some(s) = val.as_str() { out.push((k.clone(), s.to_string())); }
+        }
+    }
+    if let Some(a) = v.as_array() {
+        for pair in a {
+            if let Some(p) = pair.as_array() {
+                if p.len() == 2 {
+                    if let (Some(k), Some(val)) = (p[0].as_str(), p[1].as_str()) {
+                        out.push((k.to_string(), val.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(c) = v.get("cookie").and_then(|x| x.as_str()) {
+        if !out.iter().any(|(k, _)| k.eq_ignore_ascii_case("cookie")) {
+            out.push(("Cookie".to_string(), c.to_string()));
+        }
+    }
+    if let Some(p) = v.get("po_token").and_then(|x| x.as_str()) {
+        out.push(("x-uracle-po-token".to_string(), p.to_string()));
+    }
+    out
+}
+
+fn options_from_ptr(p: *const c_char) -> Vec<(String, String)> {
+    if p.is_null() { return Vec::new(); }
+    let s = unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
+    parse_options_json(Some(&s))
 }
 
 fn stage_code(s: Stage) -> u8 {
@@ -139,6 +183,23 @@ pub unsafe extern "C" fn uracle_download(
     callback: UracleProgressCallback,
     userdata: *mut c_void,
 ) -> *mut c_char {
+    uracle_download_ex(url, dest, threads, overwrite, std::ptr::null(), callback, userdata)
+}
+
+/// Same as `uracle_download`, with extra request headers / Cookie / po token.
+///
+/// # Safety
+/// All pointers must be valid NUL-terminated UTF-8 (or null for options_json).
+#[no_mangle]
+pub unsafe extern "C" fn uracle_download_ex(
+    url: *const c_char,
+    dest: *const c_char,
+    threads: u32,
+    overwrite: u8,
+    options_json: *const c_char,
+    callback: UracleProgressCallback,
+    userdata: *mut c_void,
+) -> *mut c_char {
     if url.is_null() || dest.is_null() {
         return to_cstring(json!({"ok":false,"error":"null pointer"}).to_string());
     }
@@ -171,7 +232,8 @@ pub unsafe extern "C" fn uracle_download(
         );
     };
 
-    to_cstring(run_download(&url, &dest, threads as usize, overwrite != 0, on_progress))
+    let headers = options_from_ptr(options_json);
+    to_cstring(run_download(&url, &dest, threads as usize, overwrite != 0, headers, on_progress))
 }
 
 /// Inspect a link without downloading. Returns:
@@ -181,6 +243,18 @@ pub unsafe extern "C" fn uracle_download(
 /// `url` must be a valid NUL-terminated UTF-8 pointer.
 #[no_mangle]
 pub unsafe extern "C" fn uracle_inspect(url: *const c_char) -> *mut c_char {
+    uracle_inspect_ex(url, std::ptr::null())
+}
+
+/// Inspect with Cookie / headers so YouTube resolution can use the session.
+///
+/// # Safety
+/// `url` must be valid NUL-terminated UTF-8; `options_json` may be null.
+#[no_mangle]
+pub unsafe extern "C" fn uracle_inspect_ex(
+    url: *const c_char,
+    options_json: *const c_char,
+) -> *mut c_char {
     if url.is_null() {
         return to_cstring(json!({"ok":false,"error":"null pointer"}).to_string());
     }
@@ -188,6 +262,7 @@ pub unsafe extern "C" fn uracle_inspect(url: *const c_char) -> *mut c_char {
         Ok(v) => v.to_owned(),
         Err(_) => return to_cstring(json!({"ok":false,"error":"invalid utf8"}).to_string()),
     };
+    let headers = options_from_ptr(options_json);
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -197,7 +272,8 @@ pub unsafe extern "C" fn uracle_inspect(url: *const c_char) -> *mut c_char {
         Err(e) => return to_cstring(json!({"ok":false,"error":e.to_string()}).to_string()),
     };
     let out = rt.block_on(async {
-        match uracle_core::inspect(&url).await {
+        let opts = DownloadOptions { headers, ..DownloadOptions::default() };
+        match uracle_core::inspect(&url, &opts).await {
             Ok(i) => json!({
                 "ok": true,
                 "suggested_name": i.suggested_name,
@@ -316,6 +392,7 @@ mod android {
             Path::new(&dest),
             threads.max(1) as usize,
             overwrite != 0,
+            Vec::new(),
             on_progress,
         );
         match env.new_string(out) {

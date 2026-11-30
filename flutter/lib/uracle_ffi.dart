@@ -70,6 +70,30 @@ typedef _DownloadDart = Pointer<Utf8> Function(
 typedef _InspectNative = Pointer<Utf8> Function(Pointer<Utf8> url);
 typedef _InspectDart = Pointer<Utf8> Function(Pointer<Utf8> url);
 
+typedef _DownloadExNative = Pointer<Utf8> Function(
+  Pointer<Utf8> url,
+  Pointer<Utf8> dest,
+  Uint32 threads,
+  Uint8 overwrite,
+  Pointer<Utf8> optionsJson,
+  Pointer<NativeFunction<Void Function(UracleProgressC, Pointer<Void>)>> callback,
+  Pointer<Void> userdata,
+);
+typedef _DownloadExDart = Pointer<Utf8> Function(
+  Pointer<Utf8> url,
+  Pointer<Utf8> dest,
+  int threads,
+  int overwrite,
+  Pointer<Utf8> optionsJson,
+  Pointer<NativeFunction<Void Function(UracleProgressC, Pointer<Void>)>> callback,
+  Pointer<Void> userdata,
+);
+
+typedef _InspectExNative = Pointer<Utf8> Function(
+    Pointer<Utf8> url, Pointer<Utf8> optionsJson);
+typedef _InspectExDart = Pointer<Utf8> Function(
+    Pointer<Utf8> url, Pointer<Utf8> optionsJson);
+
 typedef _FreeNative = Void Function(Pointer<Utf8> s);
 typedef _FreeDart = void Function(Pointer<Utf8> s);
 
@@ -94,7 +118,9 @@ class UracleFfi {
             ? DynamicLibrary.process()
             : DynamicLibrary.open(_soName));
     _download = lib.lookupFunction<_DownloadNative, _DownloadDart>('uracle_download');
+    _downloadEx = lib.lookupFunction<_DownloadExNative, _DownloadExDart>('uracle_download_ex');
     _inspect = lib.lookupFunction<_InspectNative, _InspectDart>('uracle_inspect');
+    _inspectEx = lib.lookupFunction<_InspectExNative, _InspectExDart>('uracle_inspect_ex');
     _free = lib.lookupFunction<_FreeNative, _FreeDart>('uracle_free_string');
     _progress = lib.lookupFunction<_ProgressNative, _ProgressDart>('uracle_progress');
     _cancel = lib.lookupFunction<_CancelNative, _CancelDart>('uracle_request_cancel');
@@ -140,7 +166,9 @@ class UracleFfi {
   }
 
   late final _DownloadDart _download;
+  late final _DownloadExDart _downloadEx;
   late final _InspectDart _inspect;
+  late final _InspectExDart _inspectEx;
   late final _FreeDart _free;
   late final _ProgressDart _progress;
   late final _CancelDart _cancel;
@@ -174,6 +202,32 @@ class UracleFfi {
     } finally {
       calloc.free(u);
       calloc.free(d);
+    }
+  }
+
+  /// [optionsJson] may contain {"cookie":"...","po_token":"...","headers":{...}}.
+  String downloadExSync(
+      String url, String dest, int threads, String optionsJson) {
+    final u = url.toNativeUtf8();
+    final d = dest.toNativeUtf8();
+    final o = optionsJson.toNativeUtf8();
+    try {
+      return _take(_downloadEx(u, d, threads, 1, o, nullptr, nullptr));
+    } finally {
+      calloc.free(u);
+      calloc.free(d);
+      calloc.free(o);
+    }
+  }
+
+  String inspectExSync(String url, String optionsJson) {
+    final u = url.toNativeUtf8();
+    final o = optionsJson.toNativeUtf8();
+    try {
+      return _take(_inspectEx(u, o));
+    } finally {
+      calloc.free(u);
+      calloc.free(o);
     }
   }
 

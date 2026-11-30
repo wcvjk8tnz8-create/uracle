@@ -120,11 +120,13 @@ class SavedFile {
 }
 
 /// Runs the blocking native call on a background isolate so the UI stays 60fps.
-Future<String> runDownload(String url, String dest, int threads) =>
-    Isolate.run(() => UracleFfi.instance.downloadSync(url, dest, threads));
+Future<String> runDownload(
+        String url, String dest, int threads, String optionsJson) =>
+    Isolate.run(() =>
+        UracleFfi.instance.downloadExSync(url, dest, threads, optionsJson));
 
-Future<String> runInspect(String url) =>
-    Isolate.run(() => UracleFfi.instance.inspectSync(url));
+Future<String> runInspect(String url, String optionsJson) =>
+    Isolate.run(() => UracleFfi.instance.inspectExSync(url, optionsJson));
 
 Future<Directory> downloadsDir() async {
   final dir = await getApplicationDocumentsDirectory();

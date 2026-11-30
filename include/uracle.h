@@ -29,3 +29,10 @@ const char *uracle_version(void);
 }
 #endif
 #endif
+
+/* Extended entry points: options_json carries extra headers / Cookie / po token.
+ * Example: {"cookie":"SID=...","po_token":"..."} */
+char *uracle_download_ex(const char *url, const char *dest, uint32_t threads,
+                         uint8_t overwrite, const char *options_json,
+                         UracleProgressCallback callback, void *userdata);
+char *uracle_inspect_ex(const char *url, const char *options_json);

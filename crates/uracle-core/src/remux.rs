@@ -926,7 +926,9 @@ fn moof_samples(moof_start: usize, moof: &[u8], data: &[u8]) -> Vec<TrafSamples>
 
 /// Normalise a byte stream containing `init.mp4` + any number of
 /// `moof`/`mdat` segments into a single ordinary MP4.
-pub fn fmp4_bytes_to_mp4(data: &[u8]) -> Result<Vec<u8>> {
+/// Parse an fMP4 byte stream into ready-to-mux tracks. Public so the DASH
+/// muxer can combine a video-only stream and an audio-only stream into one MP4.
+pub fn fmp4_bytes_to_tracks(data: &[u8]) -> Result<Vec<Track>> {
     let top = boxes(data);
     let moov = top.iter().find(|(t, ..)| t == b"moov")
         .map(|(_, _, s, e)| &data[*s..*e])
@@ -977,9 +979,28 @@ pub fn fmp4_bytes_to_mp4(data: &[u8]) -> Result<Vec<u8>> {
     if tracks.is_empty() {
         return Err(Error::Unsupported("no media samples found in fMP4 stream".into()));
     }
+    Ok(tracks)
+}
+
+/// Normalise one fMP4 stream into a single ordinary MP4.
+pub fn fmp4_bytes_to_mp4(data: &[u8]) -> Result<Vec<u8>> {
+    let tracks = fmp4_bytes_to_tracks(data)?;
     let bytes = build_mp4_bytes(&tracks)?;
     validate_mp4(&bytes)?;
     Ok(bytes)
+}
+
+/// Mux together tracks from several fMP4 streams (DASH video + audio) into
+/// one standard MP4. `build_mp4_bytes` renumbers track IDs and recomputes
+/// every stco offset, so the result is a single, ordinary, playable file.
+pub fn merge_tracks(tracks: &[Track], out: &Path) -> Result<()> {
+    if tracks.is_empty() {
+        return Err(Error::Unsupported("no tracks to merge".into()));
+    }
+    let bytes = build_mp4_bytes(tracks)?;
+    validate_mp4(&bytes)?;
+    std::fs::write(out, bytes)?;
+    Ok(())
 }
 
 pub fn fmp4_bytes_to_mp4_file(data: &[u8], out: &Path) -> Result<()> {

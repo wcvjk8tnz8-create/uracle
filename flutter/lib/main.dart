@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -43,14 +44,18 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final _link = TextEditingController();
   final _name = TextEditingController();
+  final _cookie = TextEditingController();
+  final _poToken = TextEditingController();
+  bool _advanced = false;
   double _threads = 12;
   String _probe = '贴上任意链接（含 YouTube 页面），自动带出文件名与真实格式';
   bool _inspecting = false;
   bool _busy = false;
   String _message =
       '全能下载器：直链、图片、文档、音频、压缩包、HLS、YouTube 页面。'
-      '视频一律重封装为标准 MP4；其他文件按内容自动补上正确扩展名。'
-      '若贴的是网页，会明确提示而不是存成 .txt。';
+      '视频一律落成标准 MP4，DASH 分离音轨会本地合併。'
+      'YouTube 目前会拦匿名请求，请在「高级设置」填入你自己浏览器的 Cookie；'
+      '桌面版可用 uracle --ytdlp 一键解析。';
 
   final List<DownloadTask> _tasks = [];
   DownloadTask? _active;
@@ -68,7 +73,55 @@ class _HomePageState extends State<HomePage> {
     _poll?.cancel();
     _link.dispose();
     _name.dispose();
+    _cookie.dispose();
+    _poToken.dispose();
     super.dispose();
+  }
+
+  String _optionsJson() {
+    final m = <String, dynamic>{};
+    final c = _cookie.text.trim();
+    final p = _poToken.text.trim();
+    if (c.isNotEmpty) m['cookie'] = c;
+    if (p.isNotEmpty) m['po_token'] = p;
+    return jsonEncode(m);
+  }
+
+  /// Accept `yt-dlp -j` output pasted straight into the URL box. Returns
+  /// (mediaUrl, audioUrlOrNull, suggestedName), or null if not JSON.
+  (String, String?, String?)? _parseYtdlpJson(String raw) {
+    if (!raw.trimLeft().startsWith('{')) return null;
+    try {
+      final j = jsonDecode(raw) as Map<String, dynamic>;
+      final title = j['title'] as String?;
+      String? name;
+      if (title != null) {
+        final safe = title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+        name = '$safe.mp4';
+      }
+      final list = j['requested_downloads'] as List<dynamic>?;
+      String? video;
+      String? audio;
+      if (list != null) {
+        for (final d in list) {
+          if (d is! Map<String, dynamic>) continue;
+          final u = d['url'] as String?;
+          if (u == null || u.isEmpty) continue;
+          final vc = d['vcodec']?.toString() ?? 'none';
+          final ac = d['acodec']?.toString() ?? 'none';
+          if (vc != 'none' && video == null) {
+            video = u;
+          } else if (ac != 'none' && audio == null) {
+            audio = u;
+          }
+        }
+      }
+      video ??= j['url'] as String?;
+      if (video == null) return null;
+      return (video, audio, name);
+    } catch (_) {
+      return null;
+    }
   }
 
   // ------------------------------------------------------------ probe
@@ -77,7 +130,11 @@ class _HomePageState extends State<HomePage> {
     if (uri == null || !uri.hasScheme || !uri.scheme.startsWith('http')) return;
     setState(() => _inspecting = true);
     try {
-      final raw = await runInspect(value);
+      if (_parseYtdlpJson(value) != null) {
+        setState(() => _probe = '已识别 yt-dlp 导出的直链，可直接下载');
+        return;
+      }
+      final raw = await runInspect(value, _optionsJson());
       final j = decode(raw);
       if (!mounted) return;
       if (j['ok'] == true) {
@@ -101,10 +158,19 @@ class _HomePageState extends State<HomePage> {
   // ------------------------------------------------------------ download
   Future<void> _start() async {
     if (_busy) return;
-    final url = _link.text.trim();
-    if (url.isEmpty) {
+    final input = _link.text.trim();
+    if (input.isEmpty) {
       setState(() => _message = '请输入网址');
       return;
+    }
+    var url = input;
+    // A pasted `yt-dlp -j` blob is already solved: take its real URL(s).
+    final dumped = _parseYtdlpJson(input);
+    if (dumped != null) {
+      url = dumped.$1;
+      if (_name.text.trim().isEmpty && dumped.$3 != null) {
+        _name.text = dumped.$3!;
+      }
     }
     // No forced extension: the Rust core sniffs the downloaded bytes and
     // picks the real one. Forcing ".mp4" is exactly what used to produce
@@ -114,7 +180,7 @@ class _HomePageState extends State<HomePage> {
     final dir = await downloadsDir();
     final dest = '${dir.path}/$name';
 
-    final task = DownloadTask(url, name);
+    final task = DownloadTask(input, name);
     setState(() {
       _tasks.insert(0, task);
       _active = task;
@@ -133,7 +199,7 @@ class _HomePageState extends State<HomePage> {
       });
     });
 
-    final raw = await runDownload(url, dest, _threads.round());
+    final raw = await runDownload(url, dest, _threads.round(), _optionsJson());
     _poll?.cancel();
     _poll = null;
     final j = decode(raw);
@@ -240,7 +306,7 @@ class _HomePageState extends State<HomePage> {
                   autocorrect: false,
                   decoration: const InputDecoration(
                     labelText: '任意 HTTP / HTTPS 链接',
-                    hintText: 'https://youtu.be/… 或 https://example.com/file.zip',
+                    hintText: 'https://youtu.be/… / yt-dlp -j JSON / 直链',
                     border: OutlineInputBorder(),
                   ),
                   onChanged: (v) {
@@ -296,6 +362,57 @@ class _HomePageState extends State<HomePage> {
                 ]),
               ],
             ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: ExpansionTile(
+            leading: const Icon(Icons.tune),
+            title: const Text('高级设置 · YouTube Cookie'),
+            initiallyExpanded: _advanced,
+            onExpansionChanged: (v) => setState(() => _advanced = v),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'YouTube 会对匿名播放端返回「Sign in to confirm you\'re not a bot」。'
+                      '请在电脑浏览器登录 youtube.com，复制该站点的完整 Cookie 贴到下面。'
+                      '这只使用你自己的登录态，不会绕过任何鉴权。',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _cookie,
+                      maxLines: 3,
+                      autocorrect: false,
+                      decoration: const InputDecoration(
+                        labelText: 'Cookie（可选，但 YouTube 基本必须）',
+                        hintText: 'SID=…; HSID=…; SSID=…; LOGIN_INFO=…',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _poToken,
+                      autocorrect: false,
+                      decoration: const InputDecoration(
+                        labelText: 'Po token（可选，实验性）',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '也可直接粘贴 yt-dlp -j 的 JSON 输出或 googlevideo.com 直链；'
+                      '桌面版 uracle --ytdlp <网址> 会自动调用本机 yt-dlp 解题。',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),

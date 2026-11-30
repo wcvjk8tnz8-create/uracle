@@ -56,16 +56,40 @@ HEVC TS 会明确报错，而不是丢一个坏文件。
 * 视频用内置播放器；其他类型交给系统应用打开
 * 探测链接自动带出文件名和格式；下载后按内容校正扩展名
 
-### YouTube 页面链接
+### YouTube 页面链接：实测之后的做法
 
-贴 `youtu.be/ID` 或 `youtube.com/watch?v=ID` 时，页面本身是 HTML，不是影片。
-新版会解析公开的 `ytInitialPlayerResponse`，优先取**含音轨的 progressive
-MP4 直链**（一般 360p/720p），没有则退回 HLS 并提示可能无独立音轨。
+**实测（GitHub Actions runner，2026-11-30，`scripts/yt_probe.py`）**：
 
-明确不支持：需要 `signatureCipher` 解密的地址（不含 JS 引擎）、
-DRM / 加密流、直播、登录 / 年龄 / 地区限制（不做鉴权绕过）、
-分离音视频轨的 DASH 合并。这些都会**明确报错**，不会丢一个坏档案。
-失败时请贴 `googlevideo.com` 的真实媒体直链，或用 yt-dlp 导出后粘贴。
+| 端点 | 结果 |
+|---|---|
+| watch 页 | HTTP 200，1.35 MB，有 `ytInitialPlayerResponse`，但**没有 streamingData**（bot-check 页） |
+| ANDROID / IOS client | HTTP 400 |
+| WEB / MWEB / TVHTML5 | `LOGIN_REQUIRED: Sign in to confirm you're not a bot` |
+| WEB_EMBEDDED_PLAYER | `ERROR: This video is unavailable` |
+
+结论很硬：**匿名拿不到任何媒体地址**，多 client 轮换也救不了。
+yt-dlp 现在靠 Cookie + po token + JS 解密才过得去，不是「下载」厉害，是
+「解题」厉害。本工具不走 App Store，所以把用户自己的登录态放开：
+
+1. **填 Cookie（主路径）**：在 App「高级设置」贴入浏览器里 `youtube.com`
+   的完整 Cookie；CLI 用 `--cookie`。Rust 端会把 Cookie 连同
+   `VISITOR_DATA` 一起带到 watch 页与 `youtubei/v1/player`，并轮换
+   ANDROID / IOS / WEB / MWEB / TVHTML5 五个公开 client。
+   这是**用你自己的登录态**，不是绕过鉴权。
+2. **`--ytdlp`（桌面一键，成功率最高）**：
+   `uracle --ytdlp "https://youtu.be/…" --cookie "…" -o v.mp4`
+   调用本机 `yt-dlp -j` 解题，取回真实直链后交给 Rust 引擎 32 线程快下。
+   yt-dlp 给分离音视频轨时，Rust 用纯自研 muxer 本地合併成单一 MP4。
+3. **贴 dump-json / 直链（iPad 兜底）**：把 `yt-dlp -j` 的 JSON 直接贴进
+   网址框，App 自动取 `requested_downloads` 里的真实 URL；或贴
+   `googlevideo.com` 直链。
+
+解析成功后优先**含音轨的 progressive MP4**；高画质是 DASH 分离轨时，
+自动挑最高画质 video + 最佳 audio，合併成标准 MP4（无转码、无 ffmpeg）。
+
+明确不做：`signatureCipher` / `n-sig` 的 JS 解密（无 JS 引擎，会明确报
+错）、DRM、直播、BT/磁力。网页若真被下下来会标成 `.html` 并给警告，
+不会再骗成 `.txt`。
 
 不做：BT / 磁力、DRM、直播、需要登录或绕过鉴权的站点。
 
