@@ -38,15 +38,23 @@ jobs:
               p = Path(f)
               if p.exists():
                   lines += p.read_text(errors="replace").splitlines()
+          import re
           keys = ("error[", "error:", "panicked", "FAILED", "test result", "failures:")
-          picked = [l for l in lines if any(k in l for k in keys)]
-          picked += lines[-25:]
-          seen = list(dict.fromkeys(picked))[:80]
-          for g in range(0, len(seen), 8):
+          # Keep the full diagnostic context: file:line pointers, code frames
+          # and compiler notes, not just the error headline.
+          interesting = [l for l in lines if any(k in l for k in keys)]
+          context = [l for l in lines if ("--> " in l or re.match(r"^\s*\d+\s*\|", l)
+                                          or "expected" in l or "found" in l
+                                          or "note:" in l or "help:" in l)]
+          all_lines = [re.sub(r"\x1b\[[0-9;]*m", "", l) for l in lines]
+          seen = list(dict.fromkeys(interesting + context))[:120]
+          seen += all_lines[:120]
+          seen = list(dict.fromkeys(seen))[:260]
+          for g in range(0, len(seen), 6):
               body = "%0A".join(
-                  x.replace("%", "%25").replace("\r", "%0D") for x in seen[g:g + 8]
+                  x.replace("%", "%25").replace("\r", "%0D") for x in seen[g:g + 6]
               )
-              print(f"::error::RUST[{g // 8}]: {body}")
+              print(f"::error::RUST[{g // 6}]: {body}")
           PYCODE
       - name: Validate generated MP4 with ffprobe
         if: matrix.os == 'ubuntu-latest'
