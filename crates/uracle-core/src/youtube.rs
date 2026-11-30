@@ -17,7 +17,7 @@
 use crate::error::{Error, Result};
 use crate::DownloadOptions;
 use reqwest::header::{
-    HeaderMap, HeaderName, HeaderValue, ACCEPT_LANGUAGE, COOKIE, USER_AGENT,
+    HeaderMap, HeaderName, HeaderValue, ACCEPT_LANGUAGE, CONTENT_TYPE, COOKIE, USER_AGENT,
 };
 use std::time::Duration;
 use url::Url;
@@ -26,6 +26,10 @@ const BROWSER_UA: &str = concat!(
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ",
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 );
+/// Public, long-lived key used by the YouTube web/mobile clients themselves.
+/// It is not a credential and grants no private access.
+const PLAYER_API_KEY: &str = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
+const ANDROID_CLIENT_VERSION: &str = "19.09.37";
 
 #[derive(Debug, Clone)]
 pub struct Resolved {
@@ -178,32 +182,52 @@ fn has_audio(f: &serde_json::Value) -> bool {
         .unwrap_or(false)
 }
 
-/// Resolve a YouTube page to a directly downloadable media URL.
-pub async fn resolve(opts: &DownloadOptions, url: &str) -> Result<Resolved> {
-    let id = video_id(url)
-        .ok_or_else(|| Error::Unsupported("无法从 YouTube 链接解析出视频 ID".into()))?;
-    // A YouTube video id only contains [A-Za-z0-9_-], so it is safe to embed
-    // directly without percent-encoding.
-    let page_url = format!("https://www.youtube.com/watch?v={}&hl=en&gl=US", id);
-    let client = build_page_client(opts)?;
-    let html = client
-        .get(&page_url)
+/// Ask the public `youtubei/v1/player` endpoint with the ANDROID client.
+/// Unlike the watch page, this normally returns plain `url` fields (no
+/// signatureCipher JS challenge) and is not blocked by the consent cookie.
+async fn player_api(client: &reqwest::Client, id: &str) -> Option<serde_json::Value> {
+    let endpoint = format!(
+        "https://www.youtube.com/youtubei/v1/player?key={}&prettyPrint=false",
+        PLAYER_API_KEY
+    );
+    let body = serde_json::json!({
+        "videoId": id,
+        "context": {
+            "client": {
+                "clientName": "ANDROID",
+                "clientVersion": ANDROID_CLIENT_VERSION,
+                "androidSdkVersion": 30,
+                "hl": "en",
+                "gl": "US"
+            }
+        },
+        "contentCheckOk": true,
+        "racyCheckOk": true
+    });
+    let resp = client
+        .post(&endpoint)
+        .header(CONTENT_TYPE, "application/json")
+        .header("X-Youtube-Client-Name", "3")
+        .header("X-Youtube-Client-Version", ANDROID_CLIENT_VERSION)
+        .json(&body)
         .send()
-        .await?
-        .error_for_status()?
-        .text()
-        .await?;
+        .await
+        .ok()?;
+    if !resp.status().is_success() { return None; }
+    let text = resp.text().await.ok()?;
+    let v = serde_json::from_str::<serde_json::Value>(&text).ok()?;
+    if v.get("streamingData").is_some() { Some(v) } else { None }
+}
 
-    let pr = extract_player_response(&html).ok_or_else(|| {
-        Error::Unsupported(
-            concat!(
-                "YouTube 未返回播放信息（可能被限流、需要同意 Cookie 或需要登录）。",
-                "请改贴 googlevideo.com 的真实媒体直链，或用支持签名解密的工具导出直链。"
-            )
-            .into(),
-        )
-    })?;
+/// Watch page fallback: parse the embedded `ytInitialPlayerResponse`.
+async fn player_page(client: &reqwest::Client, id: &str) -> Option<serde_json::Value> {
+    let page_url = format!("https://www.youtube.com/watch?v={}&hl=en&gl=US", id);
+    let html = client.get(&page_url).send().await.ok()?.text().await.ok()?;
+    extract_player_response(&html)
+}
 
+/// Pick a directly downloadable media URL from a player response.
+fn pick_media(pr: &serde_json::Value, title: String) -> Result<Resolved> {
     let status = pr
         .pointer("/playabilityStatus/status")
         .and_then(|v| v.as_str())
@@ -214,16 +238,10 @@ pub async fn resolve(opts: &DownloadOptions, url: &str) -> Result<Resolved> {
             .and_then(|v| v.as_str())
             .unwrap_or(status);
         return Err(Error::Unsupported(format!(
-            "YouTube 拒绝播放：{}（登录/年龄/地区限制的视频不做鉴权绕过）",
+            "YouTube 拒绝播放：{}（登录 / 年龄 / 地区限制不做鉴权绕过）",
             reason
         )));
     }
-
-    let title = pr
-        .pointer("/videoDetails/title")
-        .and_then(|v| v.as_str())
-        .unwrap_or(&id)
-        .to_string();
 
     let formats = pr
         .pointer("/streamingData/formats")
@@ -235,16 +253,16 @@ pub async fn resolve(opts: &DownloadOptions, url: &str) -> Result<Resolved> {
     let mut best: Option<(&serde_json::Value, u64)> = None;
     let mut saw_cipher = false;
     for f in &formats {
-        let url = f.get("url").and_then(|v| v.as_str());
-        if url.is_none() {
+        let Some(_u) = f.get("url").and_then(|v| v.as_str()) else {
             if f.get("signatureCipher").is_some() || f.get("cipher").is_some() {
                 saw_cipher = true;
             }
             continue;
-        }
+        };
         let mime = f.get("mimeType").and_then(|v| v.as_str()).unwrap_or("");
-        if !mime.to_ascii_lowercase().contains("video/mp4") { continue; }
-        if !has_audio(f) { continue; }
+        if !mime.to_ascii_lowercase().contains("video/mp4") || !has_audio(f) {
+            continue;
+        }
         let q = quality_of(f);
         if best.as_ref().map(|(_, bq)| q > *bq).unwrap_or(true) {
             best = Some((f, q));
@@ -257,12 +275,14 @@ pub async fn resolve(opts: &DownloadOptions, url: &str) -> Result<Resolved> {
             media_url: media,
             title,
             is_hls: false,
-            note: Some(format!("YouTube 页面已解析出真实媒体地址（{}，含音轨）", label)),
+            note: Some(format!(
+                "YouTube 页面已解析出真实媒体地址（{}，含音轨）",
+                label
+            )),
         });
     }
 
-    // Fallback: HLS manifest. YouTube HLS is usually adaptive (video +
-    // separate audio group), so warn about possibly missing audio.
+    // Fallback: HLS manifest, usually adaptive (video + separate audio group).
     if let Some(m) = pr
         .pointer("/streamingData/hlsManifestUrl")
         .and_then(|v| v.as_str())
@@ -271,28 +291,53 @@ pub async fn resolve(opts: &DownloadOptions, url: &str) -> Result<Resolved> {
             media_url: m.to_string(),
             title,
             is_hls: true,
-            note: Some(
-                "YouTube 页面已解析出 HLS 地址；该串流可能只有视频轨、无独立音轨".into(),
-            ),
+            note: Some(concat!(
+                "YouTube 页面已解析出 HLS 地址；该串流可能只有视频轨、无独立音轨"
+            )
+            .to_string()),
         });
     }
 
     if saw_cipher {
-        return Err(Error::Unsupported(
-            concat!(
-                "该视频的媒体地址需要签名解密（signatureCipher），本工具不含 JS 引擎，",
-                "暂不处理。请导出真实直链后粘贴，或使用 yt-dlp 等工具。"
-            )
-            .into(),
-        ));
-    }
-    Err(Error::Unsupported(
-        concat!(
-            "YouTube 页面里没有可直接下载的媒体地址（仅分离音视频轨 / DASH）。",
-            "本工具不合并分离音轨，请导出直链后重试。"
+        return Err(Error::Unsupported(concat!(
+            "该视频的媒体地址需要签名解密（signatureCipher），本工具不含 JS 引擎，",
+            "暂不处理。请导出真实直链后粘贴，或使用 yt-dlp 等工具。"
         )
-        .into(),
-    ))
+        .to_string()));
+    }
+    Err(Error::Unsupported(concat!(
+        "YouTube 未返回可直接下载的媒体地址（仅分离音视频轨 / DASH）。",
+        "本工具不合并分离音轨，请导出直链后重试。"
+    )
+    .to_string()))
+}
+
+/// Resolve a YouTube page to a directly downloadable media URL.
+pub async fn resolve(opts: &DownloadOptions, url: &str) -> Result<Resolved> {
+    let id = video_id(url)
+        .ok_or_else(|| Error::Unsupported("无法从 YouTube 链接解析出视频 ID".into()))?;
+    // A YouTube video id only contains [A-Za-z0-9_-], safe to embed directly.
+    let client = build_page_client(opts)?;
+
+    // Try the player API first (plain URLs, no consent page), then the watch
+    // page as a fallback. Both are public, unauthenticated endpoints.
+    let pr = match player_api(&client, &id).await {
+        Some(v) => v,
+        None => player_page(&client, &id).await.ok_or_else(|| {
+            Error::Unsupported(concat!(
+                "YouTube 未返回播放信息（可能被限流、需要同意 Cookie 或需要登录）。",
+                "请改贴 googlevideo.com 的真实媒体直链，或用支持签名解密的工具导出直链。"
+            )
+            .to_string())
+        })?,
+    };
+
+    let title = pr
+        .pointer("/videoDetails/title")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&id)
+        .to_string();
+    pick_media(&pr, title)
 }
 
 /// If `url` is a YouTube page, resolve it; otherwise pass it through untouched.
@@ -345,6 +390,49 @@ mod tests {
         assert_eq!(v.pointer("/videoDetails/title").and_then(|x| x.as_str()),
                    Some("Test: a {braced} video / & more"));
         assert_eq!(v.pointer("/streamingData/formats/0/itag").and_then(|x| x.as_u64()), Some(18));
+    }
+
+    #[test]
+    fn pick_media_selects_highest_progressive_with_audio() {
+        let pr: serde_json::Value = serde_json::from_str(r#"{
+          "playabilityStatus": {"status":"OK"},
+          "videoDetails": {"title":"Demo"},
+          "streamingData": {"formats":[
+            {"itag":18,"mimeType":"video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"","url":"https://rr.googlevideo.com/a","qualityLabel":"360p","height":360,"width":640,"bitrate":500000},
+            {"itag":22,"mimeType":"video/mp4; codecs=\"avc1.64001F, mp4a.40.2\"","url":"https://rr.googlevideo.com/b","qualityLabel":"720p","height":720,"width":1280,"bitrate":2000000},
+            {"itag":137,"mimeType":"video/mp4; codecs=\"avc1.640028\"","url":"https://rr.googlevideo.com/c","qualityLabel":"1080p","height":1080,"width":1920,"bitrate":4000000}
+          ]}
+        }"#).unwrap();
+        let r = pick_media(&pr, "Demo".into()).unwrap();
+        assert_eq!(r.media_url, "https://rr.googlevideo.com/b");
+        assert!(!r.is_hls);
+        assert_eq!(r.title, "Demo");
+    }
+
+    #[test]
+    fn pick_media_rejects_gated_and_cipher_only() {
+        let gated: serde_json::Value = serde_json::from_str(
+            r#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in"}}"#,
+        ).unwrap();
+        assert!(pick_media(&gated, "x".into()).is_err());
+
+        let cipher: serde_json::Value = serde_json::from_str(r#"{
+          "playabilityStatus":{"status":"OK"},
+          "streamingData":{"formats":[{"itag":18,"signatureCipher":"s=abc"}]}
+        }"#).unwrap();
+        let e = pick_media(&cipher, "x".into()).unwrap_err().to_string();
+        assert!(e.contains("签名解密"), "{}", e);
+    }
+
+    #[test]
+    fn pick_media_falls_back_to_hls() {
+        let pr: serde_json::Value = serde_json::from_str(r#"{
+          "playabilityStatus":{"status":"OK"},
+          "streamingData":{"formats":[],"hlsManifestUrl":"https://manifest.googlevideo.com/x.m3u8"}
+        }"#).unwrap();
+        let r = pick_media(&pr, "x".into()).unwrap();
+        assert!(r.is_hls);
+        assert!(r.note.unwrap().contains("可能只有视频轨"));
     }
 
     #[test]
